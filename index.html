@@ -4,6 +4,25 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Biblioteca Musical en la Nube</title>
+<meta name="theme-color" content="#2b0057">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Biblioteca Musical">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script>
+/* Manifiesto real en manifest.webmanifest (Chrome lo exige del mismo
+   sitio para instalar y para aparecer en Compartir). Si la página se
+   abre como archivo suelto, se usa una copia inline/blob solo como
+   respaldo de vista previa; Compartir requiere la página publicada. */
+(function(){
+ if(location.protocol!=="file:")return;
+ var manifest={name:"Biblioteca Musical en la Nube",short_name:"Biblioteca Musical",start_url:".",scope:".",display:"standalone",background_color:"#12002b",theme_color:"#2b0057",icons:[],share_target:{action:"./share-target",method:"POST",enctype:"multipart/form-data",params:{title:"title",text:"text",url:"url",files:[{name:"audio",accept:["audio/*",".mp3",".wav",".ogg",".m4a",".aac",".flac",".webm"]}]}}};
+ var link=document.querySelector('link[rel="manifest"]');
+ if(link)link.href=URL.createObjectURL(new Blob([JSON.stringify(manifest)],{type:"application/manifest+json"}));
+})();
+</script>
 <style>
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:linear-gradient(160deg,#12002b,#2b0057 45%,#001f3f);color:#fff;min-height:100vh;padding-bottom:190px}
 header{padding:22px 16px 8px;text-align:center}h1{margin:0;font-size:30px}header p{color:#d8c9ff;margin:6px 0}
@@ -59,6 +78,9 @@ input::placeholder{color:#cfc4ee}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*
  <div class="card">
   <h2>⬆️ Subir mi música</h2>
   <p class="small">Necesitas tu cuenta. Tu música queda en la nube y todos podrán escucharla. No se muestra quién la subió.</p>
+  <p class="small">📲 <b>Desde tu carpeta organizada:</b> instala esta página como app, luego en Archivos mantén presionada la canción → <b>Compartir</b> → <b>Biblioteca Musical</b>. La canción llega aquí y se sube a Supabase sin moverla a Download.</p>
+  <button class="btn hide" id="installBtn" style="width:100%;margin-bottom:8px">📲 Instalar Biblioteca Musical</button>
+  <p class="small" id="installMsg">Si no aparece el botón, en Chrome toca ⋮ → Instalar app. Ya instalada, comparte desde Archivos → Compartir → Biblioteca Musical.</p>
   <input id="artist" placeholder="Artista (opcional)">
   <input id="files" type="file" accept="audio/*" multiple>
   <progress id="prog" value="0" max="100" class="hide"></progress>
@@ -135,7 +157,7 @@ input::placeholder{color:#cfc4ee}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*
 
 <div id="player">
  <div id="now">🎵 Elige una canción</div>
- <audio id="audio" controls preload="metadata"></audio>
+ <audio id="audio" controls preload="auto"></audio>
  <div class="controls">
   <button id="prevBtn">⏮️</button><button id="shuffleBtn">🔀</button>
   <button id="repeatBtn">🔁</button><button id="nextBtn">⏭️</button>
@@ -148,7 +170,7 @@ var SB_URL="https://wgxsyxxtwdiykrrtoenz.supabase.co";
 var SB_KEY="sb_publishable_d8EBXvmMcT9xc7vizlsODQ_cUTgDdLr";
 var BUCKET="musica";
 var $=function(id){return document.getElementById(id)};
-var session=null,accessOk=false,lastNewKey="",songs=[],playlists=[],queue=[],qIndex=-1,filter="todo",shuffle=false,repeat=false,currentPl=null;
+var session=null,accessOk=false,lastNewKey="",songs=[],playlists=[],queue=[],qIndex=-1,filter="todo",shuffle=false,repeat=false,currentPl=null,currentSong=null,wantPlay=false;
 try{session=JSON.parse(localStorage.getItem("bibmus_session")||"null")}catch(e){}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function headers(json){var h={"apikey":SB_KEY,"Authorization":"Bearer "+(session?session.access_token:SB_KEY)};if(json)h["Content-Type"]="application/json";return h}
@@ -184,7 +206,7 @@ async function auth(kind){
   }else{
    d=await api("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email:email,password:pass})});
   }
-  saveSession(d);msg("authMsg","✅ Bienvenido.",true);loadAll();
+  saveSession(d);msg("authMsg","✅ Bienvenido.",true);await loadAll();maybeUploadShared();
  }catch(e){msg("authMsg","No se pudo: "+e.message)}
 }
 $("loginBtn").onclick=function(){auth("login")};
@@ -272,21 +294,112 @@ async function markMine(){
   songs.forEach(function(s){s._mine=!!set[s.id]});
  }catch(e){}
 }
+
+/* Reproducción con teléfono bloqueado: Media Session le dice a Android
+   que esto es música en curso, muestra controles en pantalla de bloqueo
+   y ayuda a que Chrome no suspenda el audio al bloquear/cambiar de app.
+   No se usa Wake Lock de pantalla: eso mantendría la pantalla encendida. */
+function updateMediaSession(){
+ if(!("mediaSession" in navigator))return;
+ var s=currentSong;
+ try{
+  if(s&&window.MediaMetadata){
+   var art=[];
+   if(s._thumb)art.push({src:s._thumb,sizes:"512x512",type:"image/jpeg"});
+   else if(s.tipo==="youtube"&&ytId(s.url))art.push({src:"https://i.ytimg.com/vi/"+ytId(s.url)+"/hqdefault.jpg",sizes:"480x360",type:"image/jpeg"});
+   art.push({src:"icon-512.png",sizes:"512x512",type:"image/png"});
+   art.push({src:"icon-192.png",sizes:"192x192",type:"image/png"});
+   navigator.mediaSession.metadata=new MediaMetadata({
+    title:s.titulo||"Biblioteca Musical",
+    artist:s.artista||"Biblioteca Musical en la Nube",
+    album:"Biblioteca Musical",
+    artwork:art
+   });
+  }
+  navigator.mediaSession.playbackState=wantPlay?"playing":"paused";
+ }catch(e){}
+ updatePositionState();
+}
+function updatePositionState(){
+ if(!("mediaSession" in navigator)||!navigator.mediaSession.setPositionState)return;
+ var a=$("audio");
+ try{
+  if(a.duration&&isFinite(a.duration)&&a.duration>0){
+   navigator.mediaSession.setPositionState({duration:a.duration,playbackRate:a.playbackRate||1,position:Math.min(a.currentTime||0,a.duration)});
+  }
+ }catch(e){}
+}
+function setupMediaSession(){
+ if(!("mediaSession" in navigator))return;
+ var a=$("audio");
+ var handlers={
+  play:function(){wantPlay=true;if(currentSong&&currentSong.tipo==="audio"){a.play().catch(function(){})}updateMediaSession()},
+  pause:function(){wantPlay=false;a.pause();updateMediaSession()},
+  previoustrack:function(){step(-1)},
+  nexttrack:function(){step(1)},
+  seekbackward:function(d){a.currentTime=Math.max(0,(a.currentTime||0)-((d&&d.seekOffset)||10));updatePositionState()},
+  seekforward:function(d){if(a.duration)a.currentTime=Math.min(a.duration,(a.currentTime||0)+((d&&d.seekOffset)||10));updatePositionState()},
+  seekto:function(d){if(d&&typeof d.seekTime==="number"){if(d.fastSeek&&a.fastSeek)a.fastSeek(d.seekTime);else a.currentTime=d.seekTime;updatePositionState()}},
+  stop:function(){wantPlay=false;a.pause();updateMediaSession()}
+ };
+ Object.keys(handlers).forEach(function(k){
+  try{navigator.mediaSession.setActionHandler(k,handlers[k])}catch(e){}
+ });
+}
+setupMediaSession();
+/* Al bloquear o cambiar de app NO pausamos. Si el sistema pausó el audio
+   pero el usuario quería seguir escuchando, intentamos reanudar. */
+document.addEventListener("visibilitychange",function(){
+ var a=$("audio");
+ if(document.visibilityState==="hidden"){
+  updateMediaSession();
+  if(wantPlay&&currentSong&&currentSong.tipo==="audio"&&a.paused&&!a.ended){
+   setTimeout(function(){if(wantPlay&&a.paused&&!a.ended)a.play().catch(function(){})},250);
+  }
+ }else{
+  updateMediaSession();
+ }
+});
+window.addEventListener("pagehide",function(){updateMediaSession()});
+(function(){
+ var a=$("audio");
+ a.addEventListener("play",function(){wantPlay=true;updateMediaSession()});
+ a.addEventListener("playing",function(){wantPlay=true;updateMediaSession()});
+ a.addEventListener("pause",function(){
+  /* Pausa del usuario (botón/controls) vs pausa del sistema al bloquear:
+     si la página está oculta y queríamos seguir, no marcamos pausa. */
+  if(document.visibilityState!=="hidden")wantPlay=false;
+  else if(wantPlay&&currentSong&&currentSong.tipo==="audio"&&!a.ended){
+   setTimeout(function(){if(wantPlay&&a.paused&&!a.ended)a.play().catch(function(){})},300);
+  }
+  updateMediaSession();
+ });
+ a.addEventListener("loadedmetadata",updatePositionState);
+ a.addEventListener("durationchange",updatePositionState);
+ a.addEventListener("timeupdate",updatePositionState);
+ a.addEventListener("ratechange",updatePositionState);
+ a.addEventListener("seeked",updatePositionState);
+})();
+
 window.playFromList=function(i){queue=visibleSongs();qIndex=i;playCurrent()};
 function playCurrent(){
  var s=queue[qIndex];if(!s)return;
+ currentSong=s;wantPlay=true;
  $("now").textContent="🎵 "+s.titulo+(s.artista?" — "+s.artista:"");
+ updateMediaSession();
  var audio=$("audio");
  if(s.tipo==="audio"){
   $("embed").innerHTML="";
   audio.src=s.storage_path?publicUrl(s.storage_path):s.url;
-  audio.play().catch(function(){});
+  audio.play().then(updateMediaSession).catch(function(){wantPlay=false;updateMediaSession()});
  }else if(s.tipo==="youtube"){
+  wantPlay=false;updateMediaSession();
   audio.pause();audio.removeAttribute("src");
   var id=ytId(s.url),list=(s.url.match(/[?&]list=([A-Za-z0-9_-]+)/)||[])[1];
   $("embed").innerHTML='<iframe allow="autoplay;encrypted-media;picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&rel=0'+(list?"&list="+list:"")+'"></iframe>';
   window.scrollTo({top:0,behavior:"smooth"});
  }else if(s.tipo==="spotify"){
+  wantPlay=false;updateMediaSession();
   audio.pause();audio.removeAttribute("src");
   $("embed").innerHTML='<p class="small">🟢 Spotify: sin Premium conectado en este navegador suenan unos 30 segundos y puede salir publicidad. Completa solo con Premium o en la app de Spotify.</p><iframe allow="autoplay;encrypted-media;fullscreen;picture-in-picture" loading="lazy" src="'+spEmbed(s.url)+'"></iframe>';
   window.scrollTo({top:0,behavior:"smooth"});
@@ -302,7 +415,7 @@ $("nextBtn").onclick=function(){step(1)};
 $("prevBtn").onclick=function(){step(-1)};
 $("shuffleBtn").onclick=function(){shuffle=!shuffle;this.style.background=shuffle?"#ff2fb3":"#ffffff22"};
 $("repeatBtn").onclick=function(){repeat=!repeat;this.style.background=repeat?"#ff2fb3":"#ffffff22"};
-$("audio").onended=function(){if(repeat){$("audio").currentTime=0;$("audio").play()}else step(1)};
+$("audio").onended=function(){if(repeat){$("audio").currentTime=0;$("audio").play().catch(function(){})}else step(1)};
 function safeName(name){return name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"-").slice(-80)}
 function mimeFor(file){
  var ext=(file.name.split(".").pop()||"").toLowerCase();
@@ -320,6 +433,7 @@ function networkError(file,what){
 }
 function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
 var selectedFiles=[];
+var sharedPending=false,sharedAutoTried=false,deferredInstallPrompt=null;
 // Sin paso de copia: se guarda el File original tal como lo entrega
 // Android y NO se limpia el selector, para no invalidar el permiso
 // temporal content:// antes de subir. La subida directa con
@@ -338,6 +452,110 @@ $("files").onchange=function(){
  btn.textContent="Subir a la nube";
  msg("upMsg","✅ "+selectedFiles.length+" canción(es) elegida(s) desde tu carpeta. Ahora toca Subir a la nube.",true);
 };
+
+function showTab(tab){
+ document.querySelectorAll("nav button").forEach(function(x){x.classList.toggle("off",x.dataset.tab!==tab)});
+ ["bib","up","pl","acc"].forEach(function(t){$("tab-"+t).classList.toggle("hide",t!==tab)});
+}
+async function clearSharedCache(){
+ try{
+  var cache=await caches.open("biblioteca-musical-compartido-v1");
+  var keys=await cache.keys();
+  await Promise.all(keys.map(function(k){return cache.delete(k)}));
+ }catch(e){}
+}
+// Recibe las canciones que el service worker guardó cuando el usuario
+// compartió desde Archivos (Compartir → Biblioteca Musical). Aquí ya
+// son File normales en memoria, sin el permiso content:// que Android
+// negaba al elegirlas desde la carpeta organizada.
+async function receiveSharedFiles(){
+ var params=new URLSearchParams(location.search);
+ if(params.get("shared")==="0"){msg("upMsg","No llegó ninguna canción compartida. Inténtalo otra vez desde Archivos → Compartir → Biblioteca Musical.");showTab("up");return false}
+ if(params.get("shared")==="error"){msg("upMsg","❌ No se pudo recibir la canción compartida. Inténtalo otra vez desde Archivos → Compartir → Biblioteca Musical.");showTab("up");return false}
+ if(!("caches" in window))return false;
+ try{
+  var cache=await caches.open("biblioteca-musical-compartido-v1");
+  var metaRes=await cache.match("./__shared__/meta.json");
+  if(!metaRes)return false;
+  var meta=await metaRes.json();
+  var received=[];
+  for(var i=0;i<(meta.files||[]).length;i++){
+   var res=await cache.match("./__shared__/"+i);
+   if(!res)continue;
+   var blob=await res.blob(),info=meta.files[i]||{};
+   received.push(new File([blob],info.name||("cancion-compartida-"+(i+1)+".mp3"),{
+    type:info.type||blob.type||"",lastModified:info.lastModified||Date.now()
+   }));
+  }
+  if(!received.length)return false;
+  for(var j=0;j<received.length;j++){
+   if(received[j].size>50*1024*1024){
+    msg("upMsg","❌ “"+received[j].name+"” pesa "+mb(received[j].size)+" y el máximo por canción es 50 MB.");
+    await clearSharedCache();showTab("up");return false;
+   }
+  }
+  selectedFiles=received;sharedPending=true;sharedAutoTried=false;
+  try{
+   var dt=new DataTransfer();
+   received.forEach(function(f){dt.items.add(f)});
+   $("files").files=dt.files;
+  }catch(e){/* el selector no se puede llenar en todos los navegadores; selectedFiles ya trae la canción */}
+  $("prog").classList.add("hide");$("prog").value=0;
+  $("uploadBtn").textContent="Subir a la nube";
+  showTab("up");
+  msg("upMsg","✅ Recibí "+received.length+" canción(es) desde Compartir: "+received.map(function(f){return f.name}).join(", ")+".",true);
+  if(history.replaceState)history.replaceState(null,"",location.pathname);
+  return true;
+ }catch(e){
+  msg("upMsg","❌ No se pudo leer la canción compartida: "+e.message);
+  return false;
+ }
+}
+async function maybeUploadShared(){
+ if(!sharedPending||sharedAutoTried||!selectedFiles.length)return;
+ if(!accessOk){
+  msg("lockMsg","🎵 Canción recibida desde Compartir. Escribe tu clave y se sube a la nube.",true);
+  return;
+ }
+ await refreshIfNeeded();
+ if(!session){
+  showTab("acc");
+  msg("authMsg","🎵 Canción recibida desde Compartir. Entra con tu cuenta y se sube sola a la nube.",true);
+  msg("upMsg","🎵 Canción lista. Entra con tu cuenta en 👤 Mi cuenta y se sube sola.",true);
+  return;
+ }
+ sharedAutoTried=true;showTab("up");
+ msg("upMsg","🎵 Subiendo a Supabase la canción compartida...",true);
+ $("uploadBtn").click();
+}
+window.addEventListener("beforeinstallprompt",function(e){
+ e.preventDefault();deferredInstallPrompt=e;
+ $("installBtn").classList.remove("hide");
+ msg("installMsg","Toca Instalar y luego podrás compartir canciones desde Archivos → Compartir → Biblioteca Musical.",true);
+});
+$("installBtn").onclick=async function(){
+ if(!deferredInstallPrompt){
+  msg("installMsg","En Chrome toca ⋮ → Instalar app (o Agregar a pantalla principal). Después comparte desde Archivos.");
+  return;
+ }
+ deferredInstallPrompt.prompt();
+ try{await deferredInstallPrompt.userChoice}catch(e){}
+ deferredInstallPrompt=null;$("installBtn").classList.add("hide");
+};
+window.addEventListener("appinstalled",function(){
+ $("installBtn").classList.add("hide");
+ msg("installMsg","✅ App instalada. Ahora en Archivos: canción → Compartir → Biblioteca Musical.",true);
+});
+if(window.matchMedia&&window.matchMedia("(display-mode: standalone)").matches)msg("installMsg","✅ App instalada. Comparte desde Archivos → Compartir → Biblioteca Musical.",true);
+if("serviceWorker" in navigator&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1")){
+ window.addEventListener("load",function(){
+  navigator.serviceWorker.register("./sw.js").then(function(reg){
+   if(reg&&reg.update)reg.update().catch(function(){});
+  }).catch(function(e){
+   msg("installMsg","No se pudo activar Compartir todavía: "+e.message+" Revisa que sw.js y manifest.webmanifest estén publicados junto a index.html.");
+  });
+ });
+}
 // Subida directa del archivo original con FormData + fetch a
 // Supabase Storage. El Blob envolvente solo corrige el tipo MIME
 // (p. ej. WAV); no lee ni copia los bytes en JavaScript.
@@ -499,6 +717,7 @@ $("uploadBtn").onclick=async function(){
    delete pendingUploads[sig];
   }
   prog.value=100;
+  if(sharedPending){sharedPending=false;await clearSharedCache()}
   msg("upMsg","✅ Música guardada en la nube. Ya está en la biblioteca para todos.",true);
   $("files").value="";selectedFiles=[];btn.textContent="Subir a la nube";loadSongs();
  }catch(e){
@@ -610,7 +829,7 @@ $("unlockBtn").onclick=async function(){
   var hash=await sha256(key),r=await validateAccessHash(hash);
   if(r&&r.estado==="ok"){
    localStorage.setItem("bibmus_access",JSON.stringify({hash:hash,etiqueta:r.etiqueta||""}));
-   $("accessKey").value="";setUnlocked(true);loadAll();
+   $("accessKey").value="";setUnlocked(true);await loadAll();maybeUploadShared();
   }else if(r&&r.estado==="otro_telefono")msg("lockMsg","❌ Esta clave ya está ligada a otro teléfono. Pide al administrador que la libere si cambiaste de equipo.");
   else if(r&&r.estado==="revocada")msg("lockMsg","❌ Esta clave fue revocada por el administrador.");
   else msg("lockMsg","❌ Clave no encontrada. Revísala o pide una nueva al administrador.");
@@ -712,7 +931,12 @@ window.deleteKey=async function(id){
  catch(e){msg("adminMsg","No se pudo borrar: "+e.message)}
 };
 async function loadAll(){await refreshIfNeeded();paintUser();await loadSongs();loadPlaylists()}
-checkSavedAccess();loadAll();
+(async function(){
+ await checkSavedAccess();
+ await loadAll();
+ await receiveSharedFiles();
+ maybeUploadShared();
+})();
 </script>
 </body>
 </html>
