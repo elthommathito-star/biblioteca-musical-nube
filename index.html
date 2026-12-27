@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Biblioteca Musical en la Nube</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:linear-gradient(160deg,#12002b,#2b0057 45%,#001f3f);color:#fff;min-height:100vh;padding-bottom:190px}
+header{padding:22px 16px 8px;text-align:center}h1{margin:0;font-size:30px}header p{color:#d8c9ff;margin:6px 0}
+nav{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;padding:10px}nav button,.btn{background:linear-gradient(90deg,#ff2fb3,#7b2fff);color:#fff;border:0;border-radius:999px;padding:12px 18px;font-weight:800;font-size:16px;cursor:pointer}
+nav button.off{background:#ffffff22}.wrap{max-width:900px;margin:auto;padding:10px 14px}
+.card{background:#ffffff14;border:1px solid #ffffff2a;border-radius:20px;padding:16px;margin:12px 0}
+input{width:100%;padding:14px;border-radius:14px;border:1px solid #ffffff33;background:#00000055;color:#fff;font-size:16px;margin:6px 0}
+input::placeholder{color:#cfc4ee}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*{flex:1}.small{font-size:13px;color:#d8c9ff}
+.song{display:flex;gap:12px;align-items:center;background:#00000044;border-radius:16px;padding:12px;margin:10px 0}
+.cover{width:58px;height:58px;border-radius:14px;background:linear-gradient(135deg,#ff2fb3,#00d4ff);display:grid;place-items:center;font-size:28px;flex:0 0 auto;overflow:hidden}.cover img{width:100%;height:100%;object-fit:cover}
+.meta{flex:1;min-width:0}.meta b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.meta span{color:#d8c9ff;font-size:14px}
+.icon{width:52px;height:52px;border-radius:50%;border:0;background:#00e676;font-size:22px;cursor:pointer;flex:0 0 auto}.mini{border:0;border-radius:999px;padding:9px 12px;background:#ffffff22;color:#fff;font-weight:700;cursor:pointer}
+#player{position:fixed;left:0;right:0;bottom:0;background:#160033f2;border-top:2px solid #ff2fb3;padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:50}
+#now{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}audio{width:100%}
+.controls{display:flex;gap:8px;justify-content:center;margin-top:6px}.controls button{font-size:20px;padding:8px 16px;border-radius:999px;border:0;background:#ffffff22;color:#fff;cursor:pointer}
+#embed iframe{width:100%;height:220px;border:0;border-radius:16px;background:#000}
+.hide{display:none!important}.ok{color:#69f0ae}.err{color:#ff8a80}progress{width:100%;height:18px}
+.chip{display:inline-block;background:#ffffff22;border-radius:999px;padding:8px 14px;margin:4px;cursor:pointer;font-weight:700}.chip.on{background:#ff2fb3}
+#lock{position:fixed;inset:0;z-index:80;background:linear-gradient(160deg,#12002bf5,#2b0057f5 45%,#001f3ff5);display:grid;place-items:center;padding:18px}
+#lock .card{width:min(460px,100%);text-align:center}
+#adminTap{position:fixed;left:0;bottom:150px;width:84px;height:84px;z-index:120;background:transparent;border:0}
+#gearBtn{position:fixed;left:12px;bottom:162px;z-index:121;width:56px;height:56px;border-radius:50%;border:0;background:#ff2fb3;color:#fff;font-size:28px;box-shadow:0 4px 18px #0008;cursor:pointer}
+#adminModal{position:fixed;inset:0;z-index:110;background:#000c;display:grid;place-items:center;padding:14px}
+#adminModal .card{width:min(680px,100%);max-height:92vh;overflow:auto;background:#1b0040}
+.keyRow{background:#0006;border-radius:14px;padding:12px;margin:10px 0}.keyRow .row button{flex:0 1 auto}
+#newKey{font-size:24px;font-weight:900;letter-spacing:2px;word-break:break-all;background:#0007;border:2px dashed #69f0ae;border-radius:14px;padding:14px}
+</style>
+</head>
+<body>
+<header><h1>🎵 Biblioteca Musical</h1><p>Toda la música en la nube, para todos</p><p class="small" id="who">Invitado: puedes escuchar todo</p></header>
+<nav>
+<button data-tab="bib">🎧 Biblioteca</button>
+<button data-tab="up" class="off">⬆️ Subir música</button>
+<button data-tab="pl" class="off">📃 Playlists</button>
+<button data-tab="acc" class="off">👤 Mi cuenta</button>
+</nav>
+<div class="wrap">
+<section id="tab-bib">
+ <div class="card">
+  <input id="q" placeholder="🔎 Buscar canción o artista...">
+  <div id="filters">
+   <span class="chip on" data-f="todo">Todo</span><span class="chip" data-f="audio">🎵 Archivos</span>
+   <span class="chip" data-f="youtube">▶️ YouTube</span><span class="chip" data-f="spotify">🟢 Spotify</span>
+   <span class="chip" data-f="mias">⭐ Mis subidas</span>
+  </div>
+  <p class="small" id="count">Cargando biblioteca...</p>
+ </div>
+ <div id="embed"></div>
+ <div id="list"></div>
+</section>
+
+<section id="tab-up" class="hide">
+ <div class="card">
+  <h2>⬆️ Subir mi música</h2>
+  <p class="small">Necesitas tu cuenta. Tu música queda en la nube y todos podrán escucharla. No se muestra quién la subió.</p>
+  <input id="artist" placeholder="Artista (opcional)">
+  <input id="files" type="file" accept="audio/*" multiple>
+  <progress id="prog" value="0" max="100" class="hide"></progress>
+  <button class="btn" id="uploadBtn" style="width:100%">Subir a la nube</button>
+  <p id="upMsg" class="small"></p>
+ </div>
+ <div class="card">
+  <h2>🔗 Agregar link de YouTube o Spotify</h2>
+  <input id="linkTitle" placeholder="Nombre de la canción">
+  <input id="linkArtist" placeholder="Artista (opcional)">
+  <input id="linkUrl" placeholder="Pega aquí el link de YouTube o Spotify">
+  <button class="btn" id="linkBtn" style="width:100%">Guardar en la biblioteca</button>
+  <p id="linkMsg" class="small"></p>
+ </div>
+</section>
+
+<section id="tab-pl" class="hide">
+ <div class="card">
+  <h2>📃 Playlists</h2>
+  <div class="row"><input id="plName" placeholder="Nombre de la nueva playlist"><button class="btn" id="plBtn">Crear</button></div>
+  <p id="plMsg" class="small"></p>
+  <div id="plList"></div>
+ </div>
+ <div class="card"><h2 id="plTitle">Elige una playlist</h2><div id="plSongs"></div></div>
+</section>
+
+<section id="tab-acc" class="hide">
+ <div class="card" id="authBox">
+  <h2>👤 Mi cuenta</h2>
+  <input id="email" type="email" placeholder="Tu correo" autocomplete="email">
+  <input id="pass" type="password" placeholder="Tu contraseña (mínimo 6)" autocomplete="current-password">
+  <div class="row"><button class="btn" id="loginBtn">Entrar</button><button class="btn" id="regBtn">Registrarme</button></div>
+  <p id="authMsg" class="small"></p>
+ </div>
+ <div class="card hide" id="userBox">
+  <h2>✅ Ya entraste</h2><p id="userMail"></p>
+  <p class="small">Tu música se queda en la nube y la escuchas siempre con tu cuenta, en cualquier teléfono.</p>
+  <button class="btn" id="outBtn" style="width:100%">Cerrar sesión</button>
+ </div>
+</section>
+</div>
+
+<div id="lock">
+ <div class="card">
+  <h2>🔐 Acceso con clave</h2>
+  <p class="small">Escribe la clave personal que te dio el administrador. Quedará ligada a este teléfono y no funcionará en otro.</p>
+  <input id="accessKey" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters">
+  <button class="btn" id="unlockBtn" style="width:100%">Entrar</button>
+  <p id="lockMsg" class="small"></p>
+ </div>
+</div>
+<button id="adminTap" aria-label="Administración"></button>
+<button id="gearBtn" class="hide" aria-label="Configuración de administrador">⚙️</button>
+<div id="adminModal" class="hide">
+ <div class="card">
+  <div class="row"><h2 style="flex:1">⚙️ Administrador</h2><button class="mini" id="adminClose">✖ Cerrar</button></div>
+  <div id="adminLogin">
+   <p class="small">Entra con la cuenta de administrador de Supabase.</p>
+   <input id="adminEmail" type="email" placeholder="Correo del administrador" autocomplete="email">
+   <input id="adminPass" type="password" placeholder="Contraseña" autocomplete="current-password">
+   <div class="row"><button class="btn" id="adminLoginBtn">Entrar como administrador</button><button class="btn" id="adminRegBtn">Registrar administrador</button></div>
+  </div>
+  <div id="adminPanel" class="hide">
+   <p class="small">Cada clave es única, no se repite y se liga al primer teléfono que la usa. La clave completa solo se muestra al crearla: cópiala y entrégala al usuario.</p>
+   <input id="keyLabel" placeholder="Nombre o apodo del usuario (ej. Juan)">
+   <button class="btn" id="genKeyBtn" style="width:100%">🔑 Generar clave única</button>
+   <div id="newKeyBox" class="hide"><p class="small">Clave nueva, cópiala ahora:</p><div id="newKey"></div><button class="btn" id="copyKeyBtn" style="width:100%;margin-top:8px">Copiar clave</button></div>
+   <h3>Claves creadas</h3><div id="keyList"></div>
+  </div>
+  <p id="adminMsg" class="small"></p>
+ </div>
+</div>
+
+<div id="player">
+ <div id="now">🎵 Elige una canción</div>
+ <audio id="audio" controls preload="metadata"></audio>
+ <div class="controls">
+  <button id="prevBtn">⏮️</button><button id="shuffleBtn">🔀</button>
+  <button id="repeatBtn">🔁</button><button id="nextBtn">⏭️</button>
+ </div>
+</div>
+
+<script>
+"use strict";
+var SB_URL="https://wgxsyxxtwdiykrrtoenz.supabase.co";
+var SB_KEY="sb_publishable_d8EBXvmMcT9xc7vizlsODQ_cUTgDdLr";
+var BUCKET="musica";
+var $=function(id){return document.getElementById(id)};
+var session=null,accessOk=false,lastNewKey="",songs=[],playlists=[],queue=[],qIndex=-1,filter="todo",shuffle=false,repeat=false,currentPl=null;
+try{session=JSON.parse(localStorage.getItem("bibmus_session")||"null")}catch(e){}
+function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
+function headers(json){var h={"apikey":SB_KEY,"Authorization":"Bearer "+(session?session.access_token:SB_KEY)};if(json)h["Content-Type"]="application/json";return h}
+function saveSession(s){session=s;if(s)localStorage.setItem("bibmus_session",JSON.stringify(s));else localStorage.removeItem("bibmus_session");paintUser()}
+function msg(id,text,ok){var e=$(id);e.textContent=text;e.className="small "+(ok?"ok":"err")}
+async function api(path,opts){
+ opts=opts||{};opts.headers=Object.assign(headers(!!opts.body),opts.headers||{});
+ var r=await fetch(SB_URL+path,opts);
+ var t=await r.text(),d=null;try{d=t?JSON.parse(t):null}catch(e){}
+ if(!r.ok)throw new Error((d&&(d.message||d.msg||d.error_description||d.error))||("Error "+r.status));
+ return d;
+}
+async function refreshIfNeeded(){
+ if(!session)return;
+ if(session.expires_at&&Date.now()/1000<session.expires_at-60)return;
+ try{saveSession(await api("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:session.refresh_token})}))}
+ catch(e){saveSession(null)}
+}
+function paintUser(){
+ var logged=!!(session&&session.user);
+ $("authBox").classList.toggle("hide",logged);
+ $("userBox").classList.toggle("hide",!logged);
+ $("who").textContent=logged?("Hola 👋 "+session.user.email):"Invitado: puedes escuchar todo";
+ if(logged)$("userMail").textContent=session.user.email;
+}
+async function auth(kind){
+ var email=$("email").value.trim(),pass=$("pass").value;
+ if(!email||pass.length<6){msg("authMsg","Escribe tu correo y una contraseña de mínimo 6.");return}
+ try{
+  msg("authMsg","Un momento...",true);var d;
+  if(kind==="reg"){
+   d=await api("/auth/v1/signup",{method:"POST",body:JSON.stringify({email:email,password:pass})});
+   if(!d.access_token){msg("authMsg","✅ Cuenta creada. Revisa tu correo para confirmar y luego toca Entrar.",true);return}
+  }else{
+   d=await api("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email:email,password:pass})});
+  }
+  saveSession(d);msg("authMsg","✅ Bienvenido.",true);loadAll();
+ }catch(e){msg("authMsg","No se pudo: "+e.message)}
+}
+$("loginBtn").onclick=function(){auth("login")};
+$("regBtn").onclick=function(){auth("reg")};
+$("outBtn").onclick=async function(){try{await api("/auth/v1/logout",{method:"POST"})}catch(e){}saveSession(null);loadAll()};
+document.querySelectorAll("nav button").forEach(function(b){
+ b.onclick=function(){
+  document.querySelectorAll("nav button").forEach(function(x){x.classList.add("off")});
+  b.classList.remove("off");
+  ["bib","up","pl","acc"].forEach(function(t){$("tab-"+t).classList.toggle("hide",t!==b.dataset.tab)});
+ };
+});
+function publicUrl(path){return SB_URL+"/storage/v1/object/public/"+BUCKET+"/"+path.split("/").map(encodeURIComponent).join("/")}
+function ytId(url){var m=String(url).match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);return m?m[1]:null}
+function spEmbed(url){var m=String(url).match(/spotify\.com\/(?:intl-[a-z]+\/)?(track|album|playlist|episode|show)\/([A-Za-z0-9]+)/);return m?("https://open.spotify.com/embed/"+m[1]+"/"+m[2]+"?utm_source=generator&theme=0"):null}
+function detect(url){if(ytId(url))return"youtube";if(spEmbed(url))return"spotify";return null}
+function coverHtml(s){
+ if(s.tipo==="youtube"){var id=ytId(s.url);if(id)return '<img src="https://i.ytimg.com/vi/'+id+'/hqdefault.jpg" alt="">'}
+ return s.tipo==="spotify"?"🟢":"🎵";
+}
+function tipoLabel(s){return s.tipo==="youtube"?"▶️ YouTube":s.tipo==="spotify"?"🟢 Spotify":"🎵 Archivo"}
+async function loadSongs(){
+ try{
+  songs=await api("/rest/v1/canciones?select=id,titulo,artista,tipo,url,storage_path,created_at&order=created_at.desc&limit=1000")||[];
+  paintSongs();
+ }catch(e){
+  $("count").textContent="Todavía no se activa la biblioteca. Falta correr el SQL de instalación (ver README).";
+  $("list").innerHTML="";
+ }
+}
+function visibleSongs(){
+ var q=$("q").value.trim().toLowerCase();
+ return songs.filter(function(s){
+  if(filter!=="todo"&&filter!=="mias"&&s.tipo!==filter)return false;
+  if(filter==="mias"&&!s._mine)return false;
+  if(q&&((s.titulo||"")+" "+(s.artista||"")).toLowerCase().indexOf(q)<0)return false;
+  return true;
+ });
+}
+function paintSongs(){
+ var v=visibleSongs();
+ $("count").textContent=v.length+" canción(es) en la biblioteca";
+ $("list").innerHTML=v.length?v.map(function(s,i){
+  return '<div class="song"><div class="cover">'+coverHtml(s)+'</div><div class="meta"><b>'+esc(s.titulo)+'</b><span>'+esc(s.artista||"")+' · '+tipoLabel(s)+'</span></div>'+
+  '<button class="mini" onclick="addToPlaylistPrompt(\''+s.id+'\')">➕📃</button>'+
+  '<button class="icon" onclick="playFromList('+i+')">▶️</button></div>';
+ }).join(""):'<div class="card">Todavía no hay música aquí. Sube la primera en ⬆️ Subir música.</div>';
+}
+$("q").oninput=paintSongs;
+document.querySelectorAll("#filters .chip").forEach(function(c){
+ c.onclick=async function(){
+  document.querySelectorAll("#filters .chip").forEach(function(x){x.classList.remove("on")});
+  c.classList.add("on");filter=c.dataset.f;
+  if(filter==="mias")await markMine();
+  paintSongs();
+ };
+});
+async function markMine(){
+ songs.forEach(function(s){s._mine=false});
+ if(!session)return;
+ try{
+  var mine=await api("/rest/v1/canciones?select=id&owner=eq."+session.user.id)||[];
+  var set={};mine.forEach(function(m){set[m.id]=1});
+  songs.forEach(function(s){s._mine=!!set[s.id]});
+ }catch(e){}
+}
+window.playFromList=function(i){queue=visibleSongs();qIndex=i;playCurrent()};
+function playCurrent(){
+ var s=queue[qIndex];if(!s)return;
+ $("now").textContent="🎵 "+s.titulo+(s.artista?" — "+s.artista:"");
+ var audio=$("audio");
+ if(s.tipo==="audio"){
+  $("embed").innerHTML="";
+  audio.src=s.storage_path?publicUrl(s.storage_path):s.url;
+  audio.play().catch(function(){});
+ }else if(s.tipo==="youtube"){
+  audio.pause();audio.removeAttribute("src");
+  var id=ytId(s.url),list=(s.url.match(/[?&]list=([A-Za-z0-9_-]+)/)||[])[1];
+  $("embed").innerHTML='<iframe allow="autoplay;encrypted-media;picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&rel=0'+(list?"&list="+list:"")+'"></iframe>';
+  window.scrollTo({top:0,behavior:"smooth"});
+ }else if(s.tipo==="spotify"){
+  audio.pause();audio.removeAttribute("src");
+  $("embed").innerHTML='<iframe allow="autoplay;encrypted-media;fullscreen;picture-in-picture" loading="lazy" src="'+spEmbed(s.url)+'"></iframe>';
+  window.scrollTo({top:0,behavior:"smooth"});
+ }
+}
+function step(d){
+ if(!queue.length)return;
+ if(shuffle&&queue.length>1){var n;do{n=Math.floor(Math.random()*queue.length)}while(n===qIndex);qIndex=n}
+ else qIndex=(qIndex+d+queue.length)%queue.length;
+ playCurrent();
+}
+$("nextBtn").onclick=function(){step(1)};
+$("prevBtn").onclick=function(){step(-1)};
+$("shuffleBtn").onclick=function(){shuffle=!shuffle;this.style.background=shuffle?"#ff2fb3":"#ffffff22"};
+$("repeatBtn").onclick=function(){repeat=!repeat;this.style.background=repeat?"#ff2fb3":"#ffffff22"};
+$("audio").onended=function(){if(repeat){$("audio").currentTime=0;$("audio").play()}else step(1)};
+function safeName(name){return name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"-").slice(-80)}
+function uploadOne(file,path,onProg){
+ return new Promise(function(resolve,reject){
+  var xhr=new XMLHttpRequest();
+  xhr.open("POST",SB_URL+"/storage/v1/object/"+BUCKET+"/"+path.split("/").map(encodeURIComponent).join("/"));
+  xhr.setRequestHeader("apikey",SB_KEY);
+  xhr.setRequestHeader("Authorization","Bearer "+session.access_token);
+  xhr.setRequestHeader("x-upsert","false");
+  if(file.type)xhr.setRequestHeader("Content-Type",file.type);
+  xhr.upload.onprogress=function(e){if(e.lengthComputable)onProg(e.loaded/e.total)};
+  xhr.onload=function(){
+   if(xhr.status>=200&&xhr.status<300)resolve();
+   else reject(new Error("No se pudo subir ("+xhr.status+"). "+xhr.responseText.slice(0,140)));
+  };
+  xhr.onerror=function(){reject(new Error("Sin conexión al subir."))};
+  xhr.send(file);
+ });
+}
+$("uploadBtn").onclick=async function(){
+ await refreshIfNeeded();
+ if(!session){msg("upMsg","Primero entra con tu cuenta en 👤 Mi cuenta.");return}
+ var files=Array.prototype.slice.call($("files").files||[]);
+ if(!files.length){msg("upMsg","Elige al menos una canción.");return}
+ var artist=$("artist").value.trim(),prog=$("prog");
+ prog.classList.remove("hide");
+ try{
+  for(var i=0;i<files.length;i++){
+   var f=files[i];
+   if(f.size>50*1024*1024)throw new Error(f.name+" pesa más de 50 MB.");
+   var path=session.user.id+"/"+Date.now()+"-"+i+"-"+safeName(f.name);
+   msg("upMsg","Subiendo "+(i+1)+" de "+files.length+": "+f.name,true);
+   await uploadOne(f,path,function(p){prog.value=Math.round(((i+p)/files.length)*100)});
+   await api("/rest/v1/canciones",{method:"POST",headers:{"Prefer":"return=minimal"},
+    body:JSON.stringify({titulo:f.name.replace(/\.[^.]+$/,""),artista:artist,tipo:"audio",storage_path:path,owner:session.user.id})});
+  }
+  prog.value=100;
+  msg("upMsg","✅ Música guardada en la nube. Ya está en la biblioteca para todos.",true);
+  $("files").value="";loadSongs();
+ }catch(e){msg("upMsg",e.message)}
+};
+$("linkBtn").onclick=async function(){
+ await refreshIfNeeded();
+ if(!session){msg("linkMsg","Primero entra con tu cuenta en 👤 Mi cuenta.");return}
+ var url=$("linkUrl").value.trim(),tipo=detect(url);
+ if(!tipo){msg("linkMsg","Ese link no parece de YouTube ni de Spotify.");return}
+ var title=$("linkTitle").value.trim()||(tipo==="youtube"?"Video de YouTube":"Canción de Spotify");
+ try{
+  await api("/rest/v1/canciones",{method:"POST",headers:{"Prefer":"return=minimal"},
+   body:JSON.stringify({titulo:title,artista:$("linkArtist").value.trim(),tipo:tipo,url:url,owner:session.user.id})});
+  msg("linkMsg","✅ Link guardado. Se reproduce aquí mismo, sin salir de la página.",true);
+  $("linkUrl").value="";$("linkTitle").value="";loadSongs();
+ }catch(e){msg("linkMsg","No se pudo guardar: "+e.message)}
+};
+async function loadPlaylists(){
+ try{playlists=await api("/rest/v1/playlists?select=id,nombre,created_at&order=created_at.desc")||[]}
+ catch(e){playlists=[]}
+ $("plList").innerHTML=playlists.length?playlists.map(function(p){
+  return '<span class="chip'+(currentPl===p.id?" on":"")+'" onclick="openPlaylist(\''+p.id+'\',this.dataset.n)" data-n="'+esc(p.nombre)+'">📃 '+esc(p.nombre)+'</span>';
+ }).join(""):'<p class="small">Todavía no hay playlists.</p>';
+}
+$("plBtn").onclick=async function(){
+ await refreshIfNeeded();
+ if(!session){msg("plMsg","Primero entra con tu cuenta.");return}
+ var name=$("plName").value.trim();if(!name){msg("plMsg","Escribe el nombre.");return}
+ try{
+  await api("/rest/v1/playlists",{method:"POST",headers:{"Prefer":"return=minimal"},
+   body:JSON.stringify({nombre:name,owner:session.user.id})});
+  $("plName").value="";msg("plMsg","✅ Playlist creada.",true);loadPlaylists();
+ }catch(e){msg("plMsg","No se pudo: "+e.message)}
+};
+window.openPlaylist=async function(id,name){
+ currentPl=id;$("plTitle").textContent="📃 "+name;loadPlaylists();
+ try{
+  var items=await api("/rest/v1/playlist_canciones?select=cancion_id,posicion&playlist_id=eq."+id+"&order=posicion.asc,created_at.asc")||[];
+  var byId={};songs.forEach(function(s){byId[s.id]=s});
+  var list=items.map(function(it){return byId[it.cancion_id]}).filter(Boolean);
+  window._plQueue=list;
+  $("plSongs").innerHTML=list.length?list.map(function(s,i){
+   return '<div class="song"><div class="cover">'+coverHtml(s)+'</div><div class="meta"><b>'+esc(s.titulo)+'</b><span>'+esc(s.artista||"")+' · '+tipoLabel(s)+'</span></div><button class="icon" onclick="playPlaylist('+i+')">▶️</button></div>';
+  }).join(""):'<p class="small">Playlist vacía. En la biblioteca toca ➕📃 en una canción.</p>';
+ }catch(e){$("plSongs").innerHTML='<p class="small err">No se pudo cargar.</p>'}
+};
+window.playPlaylist=function(i){
+ queue=window._plQueue||[];qIndex=i;playCurrent();
+ document.querySelector('nav button[data-tab="bib"]').click();
+};
+window.addToPlaylistPrompt=async function(songId){
+ await refreshIfNeeded();
+ if(!session){alert("Primero entra con tu cuenta en 👤 Mi cuenta.");return}
+ if(!playlists.length)await loadPlaylists();
+ if(!playlists.length){alert("Primero crea una playlist en 📃 Playlists.");return}
+ var names=playlists.map(function(p,i){return (i+1)+". "+p.nombre}).join("\n");
+ var pick=prompt("¿A qué playlist la agrego? Escribe el número:\n"+names,"1");
+ var idx=parseInt(pick,10)-1;
+ if(!(idx>=0&&idx<playlists.length))return;
+ try{
+  await api("/rest/v1/playlist_canciones",{method:"POST",headers:{"Prefer":"return=minimal"},
+   body:JSON.stringify({playlist_id:playlists[idx].id,cancion_id:songId,owner:session.user.id})});
+  alert("✅ Agregada a "+playlists[idx].nombre);
+ }catch(e){alert("No se pudo: "+e.message)}
+};
+
+function deviceId(){
+ var id=localStorage.getItem("bibmus_device_id");
+ if(!id){id=(crypto.randomUUID?crypto.randomUUID():"dev-"+Date.now()+"-"+Math.random().toString(16).slice(2));localStorage.setItem("bibmus_device_id",id)}
+ return id;
+}
+function normalizeKey(k){return String(k||"").toUpperCase().replace(/[^A-Z0-9]/g,"")}
+async function sha256(text){
+ var buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(text));
+ return Array.prototype.map.call(new Uint8Array(buf),function(b){return b.toString(16).padStart(2,"0")}).join("");
+}
+async function validateAccessHash(hash){
+ return api("/rest/v1/rpc/validar_clave",{method:"POST",body:JSON.stringify({p_clave_hash:hash,p_device_id:deviceId()})});
+}
+function setUnlocked(ok,text){
+ accessOk=!!ok;$("lock").classList.toggle("hide",accessOk);
+ if(text)msg("lockMsg",text,accessOk);
+}
+async function checkSavedAccess(){
+ var saved=null;try{saved=JSON.parse(localStorage.getItem("bibmus_access")||"null")}catch(e){}
+ if(!saved||!saved.hash){setUnlocked(false);return}
+ try{
+  var r=await validateAccessHash(saved.hash);
+  if(r&&r.estado==="ok"){setUnlocked(true)}
+  else{localStorage.removeItem("bibmus_access");setUnlocked(false,r&&r.estado==="revocada"?"Esta clave fue revocada por el administrador.":"Esta clave ya está ligada a otro teléfono.")}
+ }catch(e){
+  // Sin conexión se respeta el último acceso válido de este teléfono.
+  setUnlocked(true);
+ }
+}
+$("unlockBtn").onclick=async function(){
+ var key=normalizeKey($("accessKey").value);
+ if(key.length<12){msg("lockMsg","Escribe la clave completa que te dio el administrador.");return}
+ try{
+  msg("lockMsg","Comprobando clave...",true);
+  var hash=await sha256(key),r=await validateAccessHash(hash);
+  if(r&&r.estado==="ok"){
+   localStorage.setItem("bibmus_access",JSON.stringify({hash:hash,etiqueta:r.etiqueta||""}));
+   $("accessKey").value="";setUnlocked(true);loadAll();
+  }else if(r&&r.estado==="otro_telefono")msg("lockMsg","❌ Esta clave ya está ligada a otro teléfono. Pide al administrador que la libere si cambiaste de equipo.");
+  else if(r&&r.estado==="revocada")msg("lockMsg","❌ Esta clave fue revocada por el administrador.");
+  else msg("lockMsg","❌ Clave no encontrada. Revísala o pide una nueva al administrador.");
+ }catch(e){msg("lockMsg","No se pudo comprobar. Revisa tu conexión y que el SQL nuevo ya se haya corrido.")}
+};
+var adminTaps=0,adminTapTimer=null,gearTimer=null;
+$("adminTap").onclick=function(){
+ adminTaps++;clearTimeout(adminTapTimer);
+ adminTapTimer=setTimeout(function(){adminTaps=0},2500);
+ if(adminTaps>=5){
+  adminTaps=0;$("gearBtn").classList.remove("hide");
+  clearTimeout(gearTimer);gearTimer=setTimeout(function(){$("gearBtn").classList.add("hide")},20000);
+ }
+};
+async function isAdmin(){
+ if(!session||!session.user)return false;
+ try{var r=await api("/rest/v1/administradores?select=user_id&user_id=eq."+session.user.id);return !!(r&&r.length)}catch(e){return false}
+}
+async function paintAdmin(){
+ var ok=await isAdmin();
+ $("adminLogin").classList.toggle("hide",ok);
+ $("adminPanel").classList.toggle("hide",!ok);
+ if(ok)loadKeys();
+ else if(session)msg("adminMsg","Esta cuenta no es administradora. Entra con la cuenta del administrador.");
+ return ok;
+}
+$("gearBtn").onclick=function(){$("gearBtn").classList.add("hide");$("adminModal").classList.remove("hide");paintAdmin()};
+$("adminClose").onclick=function(){$("adminModal").classList.add("hide")};
+async function adminAuth(kind){
+ var email=$("adminEmail").value.trim(),pass=$("adminPass").value;
+ if(!email||pass.length<6){msg("adminMsg","Escribe el correo y una contraseña de mínimo 6.");return}
+ try{
+  msg("adminMsg","Un momento...",true);var d;
+  if(kind==="reg"){
+   d=await api("/auth/v1/signup",{method:"POST",body:JSON.stringify({email:email,password:pass})});
+   if(!d.access_token){msg("adminMsg","✅ Cuenta creada. Confirma tu correo, corre otra vez el SQL para marcarte administrador y luego entra.",true);return}
+  }else d=await api("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email:email,password:pass})});
+  saveSession(d);
+  if(await paintAdmin())msg("adminMsg","✅ Bienvenido, administrador.",true);
+  else msg("adminMsg","Entraste, pero esta cuenta todavía no está marcada como administradora. Corre otra vez el SQL y vuelve a abrir ⚙️.");
+ }catch(e){msg("adminMsg","No se pudo: "+e.message)}
+}
+$("adminLoginBtn").onclick=function(){adminAuth("login")};
+$("adminRegBtn").onclick=function(){adminAuth("reg")};
+function randomKey(){
+ var abc="ABCDEFGHJKLMNPQRSTUVWXYZ23456789",bytes=new Uint8Array(16),out="";
+ crypto.getRandomValues(bytes);
+ for(var i=0;i<16;i++){if(i&&i%4===0)out+="-";out+=abc[bytes[i]%abc.length]}
+ return out;
+}
+$("genKeyBtn").onclick=async function(){
+ if(!(await isAdmin())){msg("adminMsg","Solo el administrador puede generar claves.");return}
+ var label=$("keyLabel").value.trim()||"Usuario";
+ try{
+  msg("adminMsg","Generando clave única...",true);
+  for(var attempt=0;attempt<8;attempt++){
+   var key=randomKey(),hash=await sha256(normalizeKey(key));
+   try{
+    await api("/rest/v1/claves_acceso",{method:"POST",headers:{"Prefer":"return=minimal"},
+     body:JSON.stringify({clave_hash:hash,etiqueta:label,created_by:session.user.id})});
+    lastNewKey=key;$("newKey").textContent=key;$("newKeyBox").classList.remove("hide");
+    $("keyLabel").value="";msg("adminMsg","✅ Clave creada para "+label+". No se repite y se ligará al primer teléfono que la use.",true);
+    loadKeys();return;
+   }catch(e){
+    if(!/duplicate|unique|23505/i.test(e.message))throw e;
+   }
+  }
+  throw new Error("No se pudo generar una clave distinta, inténtalo otra vez.");
+ }catch(e){msg("adminMsg","No se pudo generar: "+e.message)}
+};
+$("copyKeyBtn").onclick=async function(){
+ try{await navigator.clipboard.writeText(lastNewKey);msg("adminMsg","✅ Clave copiada.",true)}
+ catch(e){prompt("Copia la clave:",lastNewKey)}
+};
+async function loadKeys(){
+ try{
+  var keys=await api("/rest/v1/claves_acceso?select=id,etiqueta,activa,device_id,bound_at,last_seen_at,created_at&order=created_at.desc")||[];
+  $("keyList").innerHTML=keys.length?keys.map(function(k){
+   var estado=!k.activa?"🚫 Revocada":(k.device_id?"📱 Ligada a un teléfono":"🆕 Sin usar");
+   return '<div class="keyRow"><b>'+esc(k.etiqueta||"Usuario")+'</b><div class="small">'+estado+'</div><div class="row" style="margin-top:8px">'+
+   '<button class="mini" onclick="resetKey(\''+k.id+'\')">Liberar teléfono</button>'+
+   '<button class="mini" onclick="toggleKey(\''+k.id+'\','+(!k.activa)+')">'+(k.activa?"Revocar":"Reactivar")+'</button>'+
+   '<button class="mini" onclick="deleteKey(\''+k.id+'\')">Borrar</button></div></div>';
+  }).join(""):'<p class="small">Todavía no hay claves. Genera la primera arriba.</p>';
+ }catch(e){$("keyList").innerHTML='<p class="small err">No se pudieron cargar las claves. ¿Ya corriste el SQL nuevo?</p>'}
+}
+window.resetKey=async function(id){
+ if(!confirm("¿Liberar esta clave para que pueda usarse en otro teléfono?"))return;
+ try{await api("/rest/v1/claves_acceso?id=eq."+id,{method:"PATCH",headers:{"Prefer":"return=minimal"},body:JSON.stringify({device_id:null,user_id:null,bound_at:null})});msg("adminMsg","✅ Teléfono liberado. La misma clave podrá ligarse al siguiente teléfono.",true);loadKeys()}
+ catch(e){msg("adminMsg","No se pudo liberar: "+e.message)}
+};
+window.toggleKey=async function(id,activa){
+ try{await api("/rest/v1/claves_acceso?id=eq."+id,{method:"PATCH",headers:{"Prefer":"return=minimal"},body:JSON.stringify({activa:activa})});msg("adminMsg",activa?"✅ Clave reactivada.":"🚫 Clave revocada.",true);loadKeys()}
+ catch(e){msg("adminMsg","No se pudo: "+e.message)}
+};
+window.deleteKey=async function(id){
+ if(!confirm("¿Borrar esta clave para siempre?"))return;
+ try{await api("/rest/v1/claves_acceso?id=eq."+id,{method:"DELETE",headers:{"Prefer":"return=minimal"}});msg("adminMsg","✅ Clave borrada.",true);loadKeys()}
+ catch(e){msg("adminMsg","No se pudo borrar: "+e.message)}
+};
+async function loadAll(){await refreshIfNeeded();paintUser();await loadSongs();loadPlaylists()}
+checkSavedAccess();loadAll();
+</script>
+</body>
+</html>
