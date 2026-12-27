@@ -70,6 +70,7 @@ input::placeholder{color:#cfc4ee}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*
   <input id="linkTitle" placeholder="Nombre de la canción">
   <input id="linkArtist" placeholder="Artista (opcional)">
   <input id="linkUrl" placeholder="Pega aquí el link de YouTube o Spotify">
+  <p class="small">🟢 Spotify sin Premium en este navegador solo deja escuchar unos 30 segundos y puede mostrar publicidad para abrir Spotify. La canción completa requiere Premium conectado o la app de Spotify; eso lo decide Spotify, no esta página.</p>
   <button class="btn" id="linkBtn" style="width:100%">Guardar en la biblioteca</button>
   <p id="linkMsg" class="small"></p>
  </div>
@@ -200,7 +201,28 @@ function publicUrl(path){return SB_URL+"/storage/v1/object/public/"+BUCKET+"/"+p
 function ytId(url){var m=String(url).match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);return m?m[1]:null}
 function spEmbed(url){var m=String(url).match(/spotify\.com\/(?:intl-[a-z]+\/)?(track|album|playlist|episode|show)\/([A-Za-z0-9]+)/);return m?("https://open.spotify.com/embed/"+m[1]+"/"+m[2]+"?utm_source=generator&theme=0"):null}
 function detect(url){if(ytId(url))return"youtube";if(spEmbed(url))return"spotify";return null}
+async function fetchLinkTitle(url,tipo){
+ try{
+  var ep=tipo==="spotify"?"https://open.spotify.com/oembed?url=":"https://www.youtube.com/oembed?format=json&url=";
+  var r=await fetch(ep+encodeURIComponent(url));
+  if(!r.ok)return null;
+  var d=await r.json();
+  return d&&d.title?{titulo:String(d.title).trim(),artista:d.author_name&&tipo==="youtube"?String(d.author_name).trim():"",thumb:d.thumbnail_url||""}:null;
+ }catch(e){return null}
+}
+async function enrichGenericTitles(){
+ var changed=false;
+ for(var i=0;i<songs.length;i++){
+  var s=songs[i];
+  if((s.tipo==="spotify"||s.tipo==="youtube")&&(!s.titulo||s.titulo==="Canción de Spotify"||s.titulo==="Video de YouTube")){
+   var info=await fetchLinkTitle(s.url,s.tipo);
+   if(info&&info.titulo){s.titulo=info.titulo;if(info.artista&&!s.artista)s.artista=info.artista;s._thumb=info.thumb;changed=true}
+  }
+ }
+ if(changed)paintSongs();
+}
 function coverHtml(s){
+ if(s._thumb)return '<img src="'+esc(s._thumb)+'" alt="">';
  if(s.tipo==="youtube"){var id=ytId(s.url);if(id)return '<img src="https://i.ytimg.com/vi/'+id+'/hqdefault.jpg" alt="">'}
  return s.tipo==="spotify"?"🟢":"🎵";
 }
@@ -208,7 +230,7 @@ function tipoLabel(s){return s.tipo==="youtube"?"▶️ YouTube":s.tipo==="spoti
 async function loadSongs(){
  try{
   songs=await api("/rest/v1/canciones?select=id,titulo,artista,tipo,url,storage_path,created_at&order=created_at.desc&limit=1000")||[];
-  paintSongs();
+  paintSongs();enrichGenericTitles();
  }catch(e){
   $("count").textContent="Todavía no se activa la biblioteca. Falta correr el SQL de instalación (ver README).";
   $("list").innerHTML="";
@@ -266,7 +288,7 @@ function playCurrent(){
   window.scrollTo({top:0,behavior:"smooth"});
  }else if(s.tipo==="spotify"){
   audio.pause();audio.removeAttribute("src");
-  $("embed").innerHTML='<iframe allow="autoplay;encrypted-media;fullscreen;picture-in-picture" loading="lazy" src="'+spEmbed(s.url)+'"></iframe>';
+  $("embed").innerHTML='<p class="small">🟢 Spotify: sin Premium conectado en este navegador suenan unos 30 segundos y puede salir publicidad. Completa solo con Premium o en la app de Spotify.</p><iframe allow="autoplay;encrypted-media;fullscreen;picture-in-picture" loading="lazy" src="'+spEmbed(s.url)+'"></iframe>';
   window.scrollTo({top:0,behavior:"smooth"});
  }
 }
@@ -298,21 +320,66 @@ function networkError(file,what){
 }
 function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
 var copiedFiles=[],copyingFiles=false;
-function copyOneFile(file,onProg){
+function makeCopy(file,buf){
+ var copy=new File([buf],file.name,{type:mimeFor(file),lastModified:file.lastModified||Date.now()});
+ if(copy.size!==file.size)throw new Error("la copia quedó incompleta");
+ return copy;
+}
+async function copyViaStream(file,onProg){
+ if(!file.stream)throw new Error("sin stream");
+ var reader=file.stream().getReader(),chunks=[],loaded=0;
+ while(true){
+  var part=await reader.read();
+  if(part.done)break;
+  chunks.push(part.value);loaded+=part.value.byteLength;
+  onProg(Math.min(1,loaded/Math.max(1,file.size)));
+ }
+ var buf=new Uint8Array(loaded),off=0;
+ chunks.forEach(function(c){buf.set(c,off);off+=c.byteLength});
+ return makeCopy(file,buf);
+}
+async function copyViaObjectUrl(file,onProg){
+ var url=URL.createObjectURL(file);
+ try{
+  var r=await fetch(url);
+  if(!r.ok)throw new Error("HTTP "+r.status);
+  var buf=await r.arrayBuffer();onProg(1);return makeCopy(file,buf);
+ }finally{URL.revokeObjectURL(url)}
+}
+function copyViaFileReader(file,onProg,asDataUrl){
  return new Promise(function(resolve,reject){
   var r=new FileReader();
   r.onprogress=function(e){if(e.lengthComputable)onProg(e.loaded/file.size)};
   r.onload=function(){
    try{
-    var copy=new File([r.result],file.name,{type:mimeFor(file),lastModified:file.lastModified||Date.now()});
-    if(copy.size!==file.size)throw new Error("la copia quedó incompleta");
-    onProg(1);resolve(copy);
-   }catch(e){reject(new Error("No pude guardar en memoria “"+file.name+"”: "+e.message))}
+    var buf=r.result;
+    if(asDataUrl){
+     var b64=String(buf).split(",")[1]||"",bin=atob(b64),bytes=new Uint8Array(bin.length);
+     for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+     buf=bytes;
+    }
+    onProg(1);resolve(makeCopy(file,buf));
+   }catch(e){reject(e)}
   };
-  r.onerror=function(){reject(new Error("Android no dejó copiar “"+file.name+"” al seleccionarla. Elígela otra vez y espera a que termine la copia antes de tocar Subir."))};
-  r.onabort=function(){reject(new Error("Se canceló la copia de “"+file.name+"”. Elígela otra vez."))};
-  r.readAsArrayBuffer(file);
+  r.onerror=function(){reject(r.error||new Error("FileReader falló"))};
+  r.onabort=function(){reject(new Error("copia cancelada"))};
+  if(asDataUrl)r.readAsDataURL(file);else r.readAsArrayBuffer(file);
  });
+}
+async function copyOneFile(file,onProg){
+ // Immediate fallbacks while Android permission is alive: stream,
+ // objectURL fetch, FileReader ArrayBuffer, then dataURL.
+ var methods=[
+  function(){return copyViaStream(file,onProg)},
+  function(){return copyViaObjectUrl(file,onProg)},
+  function(){return copyViaFileReader(file,onProg,false)},
+  function(){return copyViaFileReader(file,onProg,true)}
+ ],errors=[];
+ for(var i=0;i<methods.length;i++){
+  try{onProg(0);return await methods[i]()}
+  catch(e){errors.push(e&&e.message?e.message:String(e))}
+ }
+ throw new Error("Android no dejó leer “"+file.name+"” desde esa carpeta ("+errors.join(" | ")+"). Prueba elegirla otra vez desde Archivos; si sigue, cópiala a Download y elígela desde ahí.");
 }
 $("files").onchange=async function(){
  var selected=Array.prototype.slice.call(this.files||[]);
@@ -505,12 +572,17 @@ $("linkBtn").onclick=async function(){
  if(!session){msg("linkMsg","Primero entra con tu cuenta en 👤 Mi cuenta.");return}
  var url=$("linkUrl").value.trim(),tipo=detect(url);
  if(!tipo){msg("linkMsg","Ese link no parece de YouTube ni de Spotify.");return}
- var title=$("linkTitle").value.trim()||(tipo==="youtube"?"Video de YouTube":"Canción de Spotify");
+ var title=$("linkTitle").value.trim(),artistLink=$("linkArtist").value.trim();
  try{
+  if(!title){msg("linkMsg","Buscando el nombre real de la canción...",true);
+   var info=await fetchLinkTitle(url,tipo);
+   if(info){title=info.titulo;if(!artistLink)artistLink=info.artista||""}
+  }
+  if(!title)title=tipo==="youtube"?"Video de YouTube":"Canción de Spotify";
   await api("/rest/v1/canciones",{method:"POST",headers:{"Prefer":"return=minimal"},
-   body:JSON.stringify({titulo:title,artista:$("linkArtist").value.trim(),tipo:tipo,url:url,owner:session.user.id})});
+   body:JSON.stringify({titulo:title,artista:artistLink,tipo:tipo,url:url,owner:session.user.id})});
   msg("linkMsg","✅ Link guardado. Se reproduce aquí mismo, sin salir de la página.",true);
-  $("linkUrl").value="";$("linkTitle").value="";loadSongs();
+  $("linkUrl").value="";$("linkTitle").value="";$("linkArtist").value="";loadSongs();
  }catch(e){msg("linkMsg","No se pudo guardar: "+e.message)}
 };
 async function loadPlaylists(){
