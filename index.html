@@ -94,7 +94,7 @@ input::placeholder{color:#cfc4ee}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*
   <p id="authMsg" class="small"></p>
  </div>
  <div class="card hide" id="userBox">
-  <h2>✅ Ya entraste</h2><p id="userMail"></p>
+  <h2>✅ Ya entraste</h2><p>Tu cuenta está activa.</p>
   <p class="small">Tu música se queda en la nube y la escuchas siempre con tu cuenta, en cualquier teléfono.</p>
   <button class="btn" id="outBtn" style="width:100%">Cerrar sesión</button>
  </div>
@@ -170,8 +170,7 @@ function paintUser(){
  var logged=!!(session&&session.user);
  $("authBox").classList.toggle("hide",logged);
  $("userBox").classList.toggle("hide",!logged);
- $("who").textContent=logged?("Hola 👋 "+session.user.email):"Invitado: puedes escuchar todo";
- if(logged)$("userMail").textContent=session.user.email;
+ $("who").textContent=logged?"Hola 👋":"Invitado: puedes escuchar todo";
 }
 async function auth(kind){
  var email=$("email").value.trim(),pass=$("pass").value;
@@ -283,44 +282,190 @@ $("shuffleBtn").onclick=function(){shuffle=!shuffle;this.style.background=shuffl
 $("repeatBtn").onclick=function(){repeat=!repeat;this.style.background=repeat?"#ff2fb3":"#ffffff22"};
 $("audio").onended=function(){if(repeat){$("audio").currentTime=0;$("audio").play()}else step(1)};
 function safeName(name){return name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"-").slice(-80)}
-function uploadOne(file,path,onProg){
+function mimeFor(file){
+ var ext=(file.name.split(".").pop()||"").toLowerCase();
+ var map={mp3:"audio/mpeg",wav:"audio/wav",ogg:"audio/ogg",oga:"audio/ogg",m4a:"audio/x-m4a",mp4:"audio/mp4",aac:"audio/aac",webm:"audio/webm",flac:"audio/flac"};
+ return map[ext]||file.type||"audio/mpeg";
+}
+function mb(n){return (n/1024/1024).toFixed(1)+" MB"}
+function serverError(xhr,what){
+ var detail="";
+ try{var d=JSON.parse(xhr.responseText||"{}");detail=d.message||d.msg||d.error||d.error_description||""}catch(e){detail=(xhr.responseText||"").slice(0,180)}
+ return new Error(what+" (HTTP "+xhr.status+(xhr.statusText?" "+xhr.statusText:"")+")"+(detail?": "+detail:""));
+}
+function networkError(file,what){
+ return new Error(what+": no llegó respuesta del servidor. Archivo "+mb(file.size)+", tipo "+mimeFor(file)+", teléfono "+(navigator.onLine?"con conexión":"SIN conexión")+". Puede ser corte de Wi-Fi/datos o que Android dejó de permitir leer el archivo; elige la canción desde Download y toca Reintentar.");
+}
+function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
+function readFirstBytes(file){
+ return new Promise(function(resolve,reject){
+  var r=new FileReader();
+  r.onload=function(){resolve()};
+  r.onerror=function(){reject(new Error("Android no deja leer “"+file.name+"”. Muévela a la carpeta Download, elígela desde ahí y toca Reintentar."))};
+  r.readAsArrayBuffer(file.slice(0,Math.min(1024,file.size)));
+ });
+}
+function uploadStandard(file,path,onProg){
  return new Promise(function(resolve,reject){
   var xhr=new XMLHttpRequest();
   xhr.open("POST",SB_URL+"/storage/v1/object/"+BUCKET+"/"+path.split("/").map(encodeURIComponent).join("/"));
   xhr.setRequestHeader("apikey",SB_KEY);
   xhr.setRequestHeader("Authorization","Bearer "+session.access_token);
   xhr.setRequestHeader("x-upsert","false");
-  if(file.type)xhr.setRequestHeader("Content-Type",file.type);
-  xhr.upload.onprogress=function(e){if(e.lengthComputable)onProg(e.loaded/e.total)};
+  xhr.setRequestHeader("Content-Type",mimeFor(file));
+  xhr.upload.onprogress=function(e){if(e.lengthComputable)onProg(e.loaded/file.size)};
   xhr.onload=function(){
    if(xhr.status>=200&&xhr.status<300)resolve();
-   else reject(new Error("No se pudo subir ("+xhr.status+"). "+xhr.responseText.slice(0,140)));
+   else reject(serverError(xhr,"Supabase rechazó la subida"));
   };
-  xhr.onerror=function(){reject(new Error("Sin conexión al subir."))};
+  xhr.onerror=function(){reject(networkError(file,"Error de red al subir"))};
+  xhr.onabort=function(){reject(new Error("La subida se canceló."))};
   xhr.send(file);
  });
 }
+function b64(text){return btoa(unescape(encodeURIComponent(text)))}
+function tusRequest(method,url,file,headers,body,onChunkProg){
+ return new Promise(function(resolve,reject){
+  var xhr=new XMLHttpRequest();
+  xhr.open(method,url);
+  xhr.setRequestHeader("apikey",SB_KEY);
+  xhr.setRequestHeader("Authorization","Bearer "+session.access_token);
+  xhr.setRequestHeader("Tus-Resumable","1.0.0");
+  Object.keys(headers||{}).forEach(function(k){xhr.setRequestHeader(k,headers[k])});
+  xhr.timeout=180000;
+  if(onChunkProg)xhr.upload.onprogress=function(e){if(e.lengthComputable)onChunkProg(e.loaded)};
+  xhr.onload=function(){resolve(xhr)};
+  xhr.onerror=function(){reject(networkError(file,"Error de red en subida por partes"))};
+  xhr.ontimeout=function(){reject(new Error("La subida tardó demasiado sin respuesta (archivo "+mb(file.size)+"). Revisa la conexión y toca Reintentar: continúa donde iba."))};
+  xhr.send(body||null);
+ });
+}
+// Subida reanudable (TUS) por partes de 6 MB: si se corta, reintenta
+// cada parte y pregunta al servidor cuántos bytes ya tiene (HEAD),
+// así un WAV grande no empieza de cero.
+async function uploadResumable(file,path,state,onProg,onStatus){
+ var CHUNK=6*1024*1024;
+ if(!state.tusUrl){
+  var meta="bucketName "+b64(BUCKET)+",objectName "+b64(path)+",contentType "+b64(mimeFor(file))+",cacheControl "+b64("3600");
+  var created=null,lastErr=null;
+  for(var a=1;a<=4&&!created;a++){
+   try{
+    var r=await tusRequest("POST",SB_URL.replace(".supabase.co",".storage.supabase.co")+"/storage/v1/upload/resumable",file,
+     {"Upload-Length":String(file.size),"Upload-Metadata":meta,"x-upsert":"false"});
+    if(r.status>=200&&r.status<300){
+     var loc=r.getResponseHeader("Location");
+     if(!loc)throw new Error("Supabase no devolvió la dirección de subida reanudable.");
+     created=loc.indexOf("http")===0?loc:(SB_URL+loc);
+    }else throw serverError(r,"Supabase rechazó iniciar la subida por partes");
+   }catch(e){
+    lastErr=e;
+    if(a<4){onStatus("No se pudo iniciar la subida (intento "+a+" de 4). Reintentando... "+e.message);await wait(1500*a)}
+   }
+  }
+  if(!created)throw lastErr||new Error("No se pudo iniciar la subida.");
+  state.tusUrl=created;
+ }
+ var offset=0;
+ try{
+  var head=await tusRequest("HEAD",state.tusUrl,file,{});
+  if(head.status>=200&&head.status<300)offset=parseInt(head.getResponseHeader("Upload-Offset")||"0",10)||0;
+  else if(head.status===404){state.tusUrl=null;return uploadResumable(file,path,state,onProg,onStatus)}
+ }catch(e){/* si HEAD falla se sigue desde el offset conocido */}
+ onProg(offset/file.size);
+ while(offset<file.size){
+  var end=Math.min(offset+CHUNK,file.size);
+  var blob=file.slice(offset,end);
+  var done=false,lastChunkErr=null;
+  for(var t=1;t<=5&&!done;t++){
+   try{
+    var base=offset;
+    var res=await tusRequest("PATCH",state.tusUrl,file,
+     {"Upload-Offset":String(offset),"Content-Type":"application/offset+octet-stream"},
+     blob,function(loaded){onProg(Math.min(1,(base+loaded)/file.size))});
+    if(res.status>=200&&res.status<300){
+     var newOffset=parseInt(res.getResponseHeader("Upload-Offset")||"",10);
+     offset=isNaN(newOffset)?end:newOffset;
+     done=true;
+    }else if(res.status===409){
+     // El servidor lleva otra cuenta: se sincroniza y se sigue.
+     var h=await tusRequest("HEAD",state.tusUrl,file,{});
+     offset=parseInt(h.getResponseHeader("Upload-Offset")||"0",10)||0;
+     done=true;
+    }else throw serverError(res,"Supabase rechazó una parte de la subida");
+   }catch(e){
+    lastChunkErr=e;
+    if(t<5){
+     onStatus("Se cortó una parte ("+mb(offset)+" de "+mb(file.size)+"). Reintento "+t+" de 5 sin empezar de cero...");
+     await wait(2000*t);
+     try{
+      var h2=await tusRequest("HEAD",state.tusUrl,file,{});
+      if(h2.status>=200&&h2.status<300){
+       var serverOffset=parseInt(h2.getResponseHeader("Upload-Offset")||"0",10)||0;
+       if(serverOffset>offset){offset=serverOffset;done=true}
+      }
+     }catch(e2){}
+    }
+   }
+  }
+  if(!done)throw new Error("No se pudo completar la subida: van "+mb(offset)+" de "+mb(file.size)+". "+(lastChunkErr?lastChunkErr.message:"")+" Toca Reintentar y continúa donde iba.");
+  onProg(offset/file.size);
+ }
+}
+var pendingUploads={};
 $("uploadBtn").onclick=async function(){
+ var btn=$("uploadBtn");
+ if(btn.disabled)return;
  await refreshIfNeeded();
  if(!session){msg("upMsg","Primero entra con tu cuenta en 👤 Mi cuenta.");return}
  var files=Array.prototype.slice.call($("files").files||[]);
  if(!files.length){msg("upMsg","Elige al menos una canción.");return}
  var artist=$("artist").value.trim(),prog=$("prog");
- prog.classList.remove("hide");
+ prog.classList.remove("hide");btn.disabled=true;btn.textContent="Subiendo...";
  try{
   for(var i=0;i<files.length;i++){
    var f=files[i];
-   if(f.size>50*1024*1024)throw new Error(f.name+" pesa más de 50 MB.");
-   var path=session.user.id+"/"+Date.now()+"-"+i+"-"+safeName(f.name);
-   msg("upMsg","Subiendo "+(i+1)+" de "+files.length+": "+f.name,true);
-   await uploadOne(f,path,function(p){prog.value=Math.round(((i+p)/files.length)*100)});
-   await api("/rest/v1/canciones",{method:"POST",headers:{"Prefer":"return=minimal"},
-    body:JSON.stringify({titulo:f.name.replace(/\.[^.]+$/,""),artista:artist,tipo:"audio",storage_path:path,owner:session.user.id})});
+   if(f.size>50*1024*1024)throw new Error("“"+f.name+"” pesa "+mb(f.size)+" y el máximo por canción es 50 MB. No se subió.");
+   await readFirstBytes(f);
+   var sig=f.name+"|"+f.size+"|"+(f.lastModified||0);
+   var state=pendingUploads[sig]||(pendingUploads[sig]={path:session.user.id+"/"+Date.now()+"-"+i+"-"+safeName(f.name),tusUrl:null,uploaded:false,registered:false});
+   var path=state.path;
+   if(!state.uploaded){
+    msg("upMsg","Subiendo "+(i+1)+" de "+files.length+": "+f.name+" ("+mb(f.size)+")"+(f.size>6*1024*1024?" por partes, si se corta continúa donde iba.":""),true);
+    var onProg=function(p){prog.value=Math.round(((i+p)/files.length)*100)};
+    var onStatus=function(text){msg("upMsg",text,true)};
+    if(f.size>6*1024*1024){
+     await uploadResumable(f,path,state,onProg,onStatus);
+    }else{
+     var ok=false,lastErr=null;
+     for(var a=1;a<=3&&!ok;a++){
+      try{await uploadStandard(f,path,onProg);ok=true}
+      catch(e){
+       lastErr=e;
+       if(a<3){onStatus("Falló la subida (intento "+a+" de 3). Reintentando... "+e.message);await wait(1500*a);await refreshIfNeeded()}
+      }
+     }
+     if(!ok)throw lastErr;
+    }
+    state.uploaded=true;
+   }
+   if(!state.registered){
+    try{
+     await api("/rest/v1/canciones",{method:"POST",headers:{"Prefer":"return=minimal"},
+      body:JSON.stringify({titulo:f.name.replace(/\.[^.]+$/,""),artista:artist,tipo:"audio",storage_path:path,owner:session.user.id})});
+     state.registered=true;
+    }catch(e){
+     throw new Error("La canción ya subió a la nube, pero no se pudo registrar en la biblioteca: "+e.message+" Toca Reintentar: no se vuelve a subir, solo se registra.");
+    }
+   }
+   delete pendingUploads[sig];
   }
   prog.value=100;
   msg("upMsg","✅ Música guardada en la nube. Ya está en la biblioteca para todos.",true);
-  $("files").value="";loadSongs();
- }catch(e){msg("upMsg",e.message)}
+  $("files").value="";btn.textContent="Subir a la nube";loadSongs();
+ }catch(e){
+  msg("upMsg","❌ "+e.message);
+  btn.textContent="🔁 Reintentar subida";
+ }finally{btn.disabled=false}
 };
 $("linkBtn").onclick=async function(){
  await refreshIfNeeded();
