@@ -294,17 +294,50 @@ function serverError(xhr,what){
  return new Error(what+" (HTTP "+xhr.status+(xhr.statusText?" "+xhr.statusText:"")+")"+(detail?": "+detail:""));
 }
 function networkError(file,what){
- return new Error(what+": no llegó respuesta del servidor. Archivo "+mb(file.size)+", tipo "+mimeFor(file)+", teléfono "+(navigator.onLine?"con conexión":"SIN conexión")+". Puede ser corte de Wi-Fi/datos o que Android dejó de permitir leer el archivo; elige la canción desde Download y toca Reintentar.");
+ return new Error(what+": no llegó respuesta del servidor. Archivo "+mb(file.size)+", tipo "+mimeFor(file)+", teléfono "+(navigator.onLine?"con conexión":"SIN conexión")+". La canción ya está copiada en memoria; revisa Wi-Fi/datos y toca Reintentar.");
 }
 function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
-function readFirstBytes(file){
+var copiedFiles=[],copyingFiles=false;
+function copyOneFile(file,onProg){
  return new Promise(function(resolve,reject){
   var r=new FileReader();
-  r.onload=function(){resolve()};
-  r.onerror=function(){reject(new Error("Android no deja leer “"+file.name+"”. Muévela a la carpeta Download, elígela desde ahí y toca Reintentar."))};
-  r.readAsArrayBuffer(file.slice(0,Math.min(1024,file.size)));
+  r.onprogress=function(e){if(e.lengthComputable)onProg(e.loaded/file.size)};
+  r.onload=function(){
+   try{
+    var copy=new File([r.result],file.name,{type:mimeFor(file),lastModified:file.lastModified||Date.now()});
+    if(copy.size!==file.size)throw new Error("la copia quedó incompleta");
+    onProg(1);resolve(copy);
+   }catch(e){reject(new Error("No pude guardar en memoria “"+file.name+"”: "+e.message))}
+  };
+  r.onerror=function(){reject(new Error("Android no dejó copiar “"+file.name+"” al seleccionarla. Elígela otra vez y espera a que termine la copia antes de tocar Subir."))};
+  r.onabort=function(){reject(new Error("Se canceló la copia de “"+file.name+"”. Elígela otra vez."))};
+  r.readAsArrayBuffer(file);
  });
 }
+$("files").onchange=async function(){
+ var selected=Array.prototype.slice.call(this.files||[]);
+ copiedFiles=[];copyingFiles=selected.length>0;
+ var btn=$("uploadBtn"),prog=$("prog");
+ if(!selected.length){copyingFiles=false;return}
+ btn.disabled=true;this.disabled=true;btn.textContent="Copiando a memoria...";
+ prog.classList.remove("hide");prog.value=0;
+ try{
+  var total=selected.reduce(function(a,f){return a+f.size},0),done=0;
+  for(var i=0;i<selected.length;i++){
+   var f=selected[i];
+   if(f.size>50*1024*1024)throw new Error("“"+f.name+"” pesa "+mb(f.size)+" y el máximo por canción es 50 MB. No se copió.");
+   msg("upMsg","Copiando a la memoria de la página "+(i+1)+" de "+selected.length+": "+f.name+" ("+mb(f.size)+"). Espera a que llegue a 100%.",true);
+   var base=done;
+   copiedFiles.push(await copyOneFile(f,function(p){prog.value=Math.round(((base+p*f.size)/Math.max(1,total))*100)}));
+   done+=f.size;prog.value=Math.round((done/Math.max(1,total))*100);
+  }
+  prog.value=100;
+  msg("upMsg","✅ Canción copiada en memoria. Ahora toca Subir a la nube.",true);
+  btn.textContent="Subir a la nube";
+ }catch(e){
+  copiedFiles=[];msg("upMsg","❌ "+e.message);btn.textContent="Subir a la nube";
+ }finally{copyingFiles=false;btn.disabled=false;this.disabled=false;this.value=""}
+};
 function uploadStandard(file,path,onProg){
  return new Promise(function(resolve,reject){
   var xhr=new XMLHttpRequest();
@@ -417,15 +450,15 @@ $("uploadBtn").onclick=async function(){
  if(btn.disabled)return;
  await refreshIfNeeded();
  if(!session){msg("upMsg","Primero entra con tu cuenta en 👤 Mi cuenta.");return}
- var files=Array.prototype.slice.call($("files").files||[]);
- if(!files.length){msg("upMsg","Elige al menos una canción.");return}
+ if(copyingFiles){msg("upMsg","Espera a que termine de copiarse a memoria.");return}
+ var files=copiedFiles.slice();
+ if(!files.length){msg("upMsg","Elige al menos una canción y espera a que se copie a memoria.");return}
  var artist=$("artist").value.trim(),prog=$("prog");
  prog.classList.remove("hide");btn.disabled=true;btn.textContent="Subiendo...";
  try{
   for(var i=0;i<files.length;i++){
    var f=files[i];
    if(f.size>50*1024*1024)throw new Error("“"+f.name+"” pesa "+mb(f.size)+" y el máximo por canción es 50 MB. No se subió.");
-   await readFirstBytes(f);
    var sig=f.name+"|"+f.size+"|"+(f.lastModified||0);
    var state=pendingUploads[sig]||(pendingUploads[sig]={path:session.user.id+"/"+Date.now()+"-"+i+"-"+safeName(f.name),tusUrl:null,uploaded:false,registered:false});
    var path=state.path;
@@ -461,7 +494,7 @@ $("uploadBtn").onclick=async function(){
   }
   prog.value=100;
   msg("upMsg","✅ Música guardada en la nube. Ya está en la biblioteca para todos.",true);
-  $("files").value="";btn.textContent="Subir a la nube";loadSongs();
+  $("files").value="";copiedFiles=[];btn.textContent="Subir a la nube";loadSongs();
  }catch(e){
   msg("upMsg","❌ "+e.message);
   btn.textContent="🔁 Reintentar subida";
