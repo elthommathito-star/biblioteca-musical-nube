@@ -316,112 +316,53 @@ function serverError(xhr,what){
  return new Error(what+" (HTTP "+xhr.status+(xhr.statusText?" "+xhr.statusText:"")+")"+(detail?": "+detail:""));
 }
 function networkError(file,what){
- return new Error(what+": no llegó respuesta del servidor. Archivo "+mb(file.size)+", tipo "+mimeFor(file)+", teléfono "+(navigator.onLine?"con conexión":"SIN conexión")+". La canción ya está copiada en memoria; revisa Wi-Fi/datos y toca Reintentar.");
+ return new Error(what+": no llegó respuesta del servidor. Archivo "+mb(file.size)+", tipo "+mimeFor(file)+", teléfono "+(navigator.onLine?"con conexión":"SIN conexión")+". Revisa Wi-Fi/datos y toca Reintentar.");
 }
 function wait(ms){return new Promise(function(r){setTimeout(r,ms)})}
-var copiedFiles=[],copyingFiles=false;
-function makeCopy(file,buf){
- var copy=new File([buf],file.name,{type:mimeFor(file),lastModified:file.lastModified||Date.now()});
- if(copy.size!==file.size)throw new Error("la copia quedó incompleta");
- return copy;
-}
-async function copyViaStream(file,onProg){
- if(!file.stream)throw new Error("sin stream");
- var reader=file.stream().getReader(),chunks=[],loaded=0;
- while(true){
-  var part=await reader.read();
-  if(part.done)break;
-  chunks.push(part.value);loaded+=part.value.byteLength;
-  onProg(Math.min(1,loaded/Math.max(1,file.size)));
- }
- var buf=new Uint8Array(loaded),off=0;
- chunks.forEach(function(c){buf.set(c,off);off+=c.byteLength});
- return makeCopy(file,buf);
-}
-async function copyViaObjectUrl(file,onProg){
- var url=URL.createObjectURL(file);
- try{
-  var r=await fetch(url);
-  if(!r.ok)throw new Error("HTTP "+r.status);
-  var buf=await r.arrayBuffer();onProg(1);return makeCopy(file,buf);
- }finally{URL.revokeObjectURL(url)}
-}
-function copyViaFileReader(file,onProg,asDataUrl){
- return new Promise(function(resolve,reject){
-  var r=new FileReader();
-  r.onprogress=function(e){if(e.lengthComputable)onProg(e.loaded/file.size)};
-  r.onload=function(){
-   try{
-    var buf=r.result;
-    if(asDataUrl){
-     var b64=String(buf).split(",")[1]||"",bin=atob(b64),bytes=new Uint8Array(bin.length);
-     for(var i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
-     buf=bytes;
-    }
-    onProg(1);resolve(makeCopy(file,buf));
-   }catch(e){reject(e)}
-  };
-  r.onerror=function(){reject(r.error||new Error("FileReader falló"))};
-  r.onabort=function(){reject(new Error("copia cancelada"))};
-  if(asDataUrl)r.readAsDataURL(file);else r.readAsArrayBuffer(file);
- });
-}
-async function copyOneFile(file,onProg){
- // Immediate fallbacks while Android permission is alive: stream,
- // objectURL fetch, FileReader ArrayBuffer, then dataURL.
- var methods=[
-  function(){return copyViaStream(file,onProg)},
-  function(){return copyViaObjectUrl(file,onProg)},
-  function(){return copyViaFileReader(file,onProg,false)},
-  function(){return copyViaFileReader(file,onProg,true)}
- ],errors=[];
- for(var i=0;i<methods.length;i++){
-  try{onProg(0);return await methods[i]()}
-  catch(e){errors.push(e&&e.message?e.message:String(e))}
- }
- throw new Error("Android no dejó leer “"+file.name+"” desde esa carpeta ("+errors.join(" | ")+"). Prueba elegirla otra vez desde Archivos; si sigue, cópiala a Download y elígela desde ahí.");
-}
-$("files").onchange=async function(){
- var selected=Array.prototype.slice.call(this.files||[]);
- copiedFiles=[];copyingFiles=selected.length>0;
+var selectedFiles=[];
+// Sin paso de copia: se guarda el File original tal como lo entrega
+// Android y NO se limpia el selector, para no invalidar el permiso
+// temporal content:// antes de subir. La subida directa con
+// FormData/fetch deja que el navegador mande el archivo original
+// sin que el código JavaScript tenga que leer sus bytes (eso era lo
+// que Android bloqueaba desde la carpeta organizada).
+$("files").onchange=function(){
+ selectedFiles=Array.prototype.slice.call(this.files||[]);
  var btn=$("uploadBtn"),prog=$("prog");
- if(!selected.length){copyingFiles=false;return}
- btn.disabled=true;this.disabled=true;btn.textContent="Copiando a memoria...";
- prog.classList.remove("hide");prog.value=0;
- try{
-  var total=selected.reduce(function(a,f){return a+f.size},0),done=0;
-  for(var i=0;i<selected.length;i++){
-   var f=selected[i];
-   if(f.size>50*1024*1024)throw new Error("“"+f.name+"” pesa "+mb(f.size)+" y el máximo por canción es 50 MB. No se copió.");
-   msg("upMsg","Copiando a la memoria de la página "+(i+1)+" de "+selected.length+": "+f.name+" ("+mb(f.size)+"). Espera a que llegue a 100%.",true);
-   var base=done;
-   copiedFiles.push(await copyOneFile(f,function(p){prog.value=Math.round(((base+p*f.size)/Math.max(1,total))*100)}));
-   done+=f.size;prog.value=Math.round((done/Math.max(1,total))*100);
-  }
-  prog.value=100;
-  msg("upMsg","✅ Canción copiada en memoria. Ahora toca Subir a la nube.",true);
-  btn.textContent="Subir a la nube";
- }catch(e){
-  copiedFiles=[];msg("upMsg","❌ "+e.message);btn.textContent="Subir a la nube";
- }finally{copyingFiles=false;btn.disabled=false;this.disabled=false;this.value=""}
+ prog.classList.add("hide");prog.value=0;
+ if(!selectedFiles.length){msg("upMsg","Elige al menos una canción.");return}
+ for(var i=0;i<selectedFiles.length;i++){
+  var f=selectedFiles[i];
+  if(f.size>50*1024*1024){msg("upMsg","❌ “"+f.name+"” pesa "+mb(f.size)+" y el máximo por canción es 50 MB.");selectedFiles=[];this.value="";return}
+ }
+ btn.textContent="Subir a la nube";
+ msg("upMsg","✅ "+selectedFiles.length+" canción(es) elegida(s) desde tu carpeta. Ahora toca Subir a la nube.",true);
 };
-function uploadStandard(file,path,onProg){
- return new Promise(function(resolve,reject){
-  var xhr=new XMLHttpRequest();
-  xhr.open("POST",SB_URL+"/storage/v1/object/"+BUCKET+"/"+path.split("/").map(encodeURIComponent).join("/"));
-  xhr.setRequestHeader("apikey",SB_KEY);
-  xhr.setRequestHeader("Authorization","Bearer "+session.access_token);
-  xhr.setRequestHeader("x-upsert","false");
-  xhr.setRequestHeader("Content-Type",mimeFor(file));
-  xhr.upload.onprogress=function(e){if(e.lengthComputable)onProg(e.loaded/file.size)};
-  xhr.onload=function(){
-   if(xhr.status>=200&&xhr.status<300)resolve();
-   else reject(serverError(xhr,"Supabase rechazó la subida"));
-  };
-  xhr.onerror=function(){reject(networkError(file,"Error de red al subir"))};
-  xhr.onabort=function(){reject(new Error("La subida se canceló."))};
-  xhr.send(file);
- });
+// Subida directa del archivo original con FormData + fetch a
+// Supabase Storage. El Blob envolvente solo corrige el tipo MIME
+// (p. ej. WAV); no lee ni copia los bytes en JavaScript.
+async function uploadDirect(file,path){
+ var fd=new FormData();
+ fd.append("cacheControl","3600");
+ fd.append("",new Blob([file],{type:mimeFor(file)}),file.name);
+ var ctrl=("AbortController" in window)?new AbortController():null;
+ var timer=ctrl?setTimeout(function(){ctrl.abort()},10*60*1000):null;
+ try{
+  var r=await fetch(SB_URL+"/storage/v1/object/"+BUCKET+"/"+path.split("/").map(encodeURIComponent).join("/"),{
+   method:"POST",
+   headers:{"apikey":SB_KEY,"Authorization":"Bearer "+session.access_token,"x-upsert":"true"},
+   body:fd,
+   signal:ctrl?ctrl.signal:undefined
+  });
+  if(!r.ok){
+   var detail="";
+   try{var d=await r.json();detail=d.message||d.msg||d.error||d.error_description||""}catch(e){}
+   throw new Error("Supabase rechazó la subida directa (HTTP "+r.status+")"+(detail?": "+detail:""));
+  }
+ }catch(e){
+  if(e&&e.name==="AbortError")throw new Error("La subida directa tardó demasiado sin respuesta.");
+  throw e;
+ }finally{if(timer)clearTimeout(timer)}
 }
 function b64(text){return btoa(unescape(encodeURIComponent(text)))}
 function tusRequest(method,url,file,headers,body,onChunkProg){
@@ -451,7 +392,7 @@ async function uploadResumable(file,path,state,onProg,onStatus){
   for(var a=1;a<=4&&!created;a++){
    try{
     var r=await tusRequest("POST",SB_URL.replace(".supabase.co",".storage.supabase.co")+"/storage/v1/upload/resumable",file,
-     {"Upload-Length":String(file.size),"Upload-Metadata":meta,"x-upsert":"false"});
+     {"Upload-Length":String(file.size),"Upload-Metadata":meta,"x-upsert":"true"});
     if(r.status>=200&&r.status<300){
      var loc=r.getResponseHeader("Location");
      if(!loc)throw new Error("Supabase no devolvió la dirección de subida reanudable.");
@@ -474,7 +415,7 @@ async function uploadResumable(file,path,state,onProg,onStatus){
  onProg(offset/file.size);
  while(offset<file.size){
   var end=Math.min(offset+CHUNK,file.size);
-  var blob=file.slice(offset,end);
+  var blob=file.slice(offset,end,"application/offset+octet-stream");
   var done=false,lastChunkErr=null;
   for(var t=1;t<=5&&!done;t++){
    try{
@@ -517,9 +458,8 @@ $("uploadBtn").onclick=async function(){
  if(btn.disabled)return;
  await refreshIfNeeded();
  if(!session){msg("upMsg","Primero entra con tu cuenta en 👤 Mi cuenta.");return}
- if(copyingFiles){msg("upMsg","Espera a que termine de copiarse a memoria.");return}
- var files=copiedFiles.slice();
- if(!files.length){msg("upMsg","Elige al menos una canción y espera a que se copie a memoria.");return}
+ var files=selectedFiles.slice();
+ if(!files.length){msg("upMsg","Elige al menos una canción de tu carpeta.");return}
  var artist=$("artist").value.trim(),prog=$("prog");
  prog.classList.remove("hide");btn.disabled=true;btn.textContent="Subiendo...";
  try{
@@ -530,21 +470,20 @@ $("uploadBtn").onclick=async function(){
    var state=pendingUploads[sig]||(pendingUploads[sig]={path:session.user.id+"/"+Date.now()+"-"+i+"-"+safeName(f.name),tusUrl:null,uploaded:false,registered:false});
    var path=state.path;
    if(!state.uploaded){
-    msg("upMsg","Subiendo "+(i+1)+" de "+files.length+": "+f.name+" ("+mb(f.size)+")"+(f.size>6*1024*1024?" por partes, si se corta continúa donde iba.":""),true);
+    msg("upMsg","Subiendo "+(i+1)+" de "+files.length+": "+f.name+" ("+mb(f.size)+") directo desde tu carpeta. No cierres la página.",true);
     var onProg=function(p){prog.value=Math.round(((i+p)/files.length)*100)};
     var onStatus=function(text){msg("upMsg",text,true)};
-    if(f.size>6*1024*1024){
+    // 1) Directo: archivo original con FormData/fetch, sin copia.
+    // 2) Si falla, respaldo reanudable por partes con slice().
+    try{
+     prog.removeAttribute("value");
+     await uploadDirect(f,path);
+     prog.value=Math.round(((i+1)/files.length)*100);
+    }catch(directErr){
+     await refreshIfNeeded();
+     onStatus("La subida directa no salió ("+(directErr&&directErr.message?directErr.message:directErr)+"). Probando por partes de 6 MB sin empezar de cero si se corta...");
+     prog.value=Math.round((i/files.length)*100);
      await uploadResumable(f,path,state,onProg,onStatus);
-    }else{
-     var ok=false,lastErr=null;
-     for(var a=1;a<=3&&!ok;a++){
-      try{await uploadStandard(f,path,onProg);ok=true}
-      catch(e){
-       lastErr=e;
-       if(a<3){onStatus("Falló la subida (intento "+a+" de 3). Reintentando... "+e.message);await wait(1500*a);await refreshIfNeeded()}
-      }
-     }
-     if(!ok)throw lastErr;
     }
     state.uploaded=true;
    }
@@ -561,7 +500,7 @@ $("uploadBtn").onclick=async function(){
   }
   prog.value=100;
   msg("upMsg","✅ Música guardada en la nube. Ya está en la biblioteca para todos.",true);
-  $("files").value="";copiedFiles=[];btn.textContent="Subir a la nube";loadSongs();
+  $("files").value="";selectedFiles=[];btn.textContent="Subir a la nube";loadSongs();
  }catch(e){
   msg("upMsg","❌ "+e.message);
   btn.textContent="🔁 Reintentar subida";
