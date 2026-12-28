@@ -382,26 +382,183 @@ window.addEventListener("pagehide",function(){updateMediaSession()});
 })();
 
 window.playFromList=function(i){queue=visibleSongs();qIndex=i;playCurrent()};
+
+/* Avance automático de la cola/playlist al terminar cada canción.
+   Archivos: evento ended del <audio>. YouTube y Spotify viven en
+   iframes y no disparan ended en esta página, por eso se usan sus
+   APIs oficiales (estado del reproductor) + temporizador de respaldo
+   según la duración reportada. playSeq invalida temporizadores y
+   eventos de la canción anterior para no saltar dos veces. */
+var playSeq=0,advanceTimer=null,watchTimer=null,ytPlayer=null,spController=null;
+var ytApiReady=false,ytApiWaiters=[],spApi=null,spApiWaiters=[];
+function clearAdvance(){
+ if(advanceTimer){clearTimeout(advanceTimer);advanceTimer=null}
+ if(watchTimer){clearInterval(watchTimer);watchTimer=null}
+}
+function advanceFromEnd(seq){
+ if(seq!==undefined&&seq!==playSeq)return;
+ clearAdvance();
+ if(!queue.length)return;
+ if(repeat){playCurrent();return}
+ step(1);
+}
+function scheduleAdvance(seq,ms){
+ if(advanceTimer)clearTimeout(advanceTimer);
+ advanceTimer=setTimeout(function(){advanceFromEnd(seq)},Math.max(300,ms));
+}
+function ensureYtApi(cb){
+ if(window.YT&&window.YT.Player){cb();return}
+ ytApiWaiters.push(cb);
+ if(ytApiReady)return;ytApiReady=true;
+ var prev=window.onYouTubeIframeAPIReady;
+ window.onYouTubeIframeAPIReady=function(){
+  if(prev)try{prev()}catch(e){}
+  var w=ytApiWaiters;ytApiWaiters=[];w.forEach(function(f){try{f()}catch(e){}});
+ };
+ var sc=document.createElement("script");sc.src="https://www.youtube.com/iframe_api";
+ sc.onerror=function(){var w=ytApiWaiters;ytApiWaiters=[];ytApiReady=false;w.forEach(function(f){try{f()}catch(e){}})};
+ document.head.appendChild(sc);
+}
+function ensureSpApi(cb){
+ if(spApi){cb(spApi);return}
+ spApiWaiters.push(cb);
+ if(window._spApiLoading)return;window._spApiLoading=true;
+ var prev=window.onSpotifyIframeApiReady;
+ window.onSpotifyIframeApiReady=function(api){
+  spApi=api;if(prev)try{prev(api)}catch(e){}
+  var w=spApiWaiters;spApiWaiters=[];w.forEach(function(f){try{f(api)}catch(e){}});
+ };
+ var sc=document.createElement("script");sc.src="https://open.spotify.com/embed/iframe-api/v1";sc.async=true;
+ sc.onerror=function(){window._spApiLoading=false;var w=spApiWaiters;spApiWaiters=[];w.forEach(function(f){try{f(null)}catch(e){}})};
+ document.head.appendChild(sc);
+}
+function spUri(url){
+ var m=String(url).match(/spotify\.com\/(?:intl-[a-z]+\/)?(track|album|playlist|episode|show)\/([A-Za-z0-9]+)/);
+ return m?("spotify:"+m[1]+":"+m[2]):null;
+}
+function playYouTube(s,seq){
+ var id=ytId(s.url),list=(s.url.match(/[?&]list=([A-Za-z0-9_-]+)/)||[])[1];
+ if(!id){scheduleAdvance(seq,1500);return}
+ $("embed").innerHTML='<div id="ytPlayer"></div>';
+ ensureYtApi(function(){
+  if(seq!==playSeq)return;
+  if(!(window.YT&&window.YT.Player)){
+   /* Sin API: iframe normal con autoplay; no hay forma de saber
+      cuándo termina, el avance queda manual con ⏭️. */
+   $("embed").innerHTML='<iframe allow="autoplay;encrypted-media;picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&rel=0'+(list?"&list="+list:"")+'"></iframe>';
+   return;
+  }
+  var vars={autoplay:1,rel:0,playsinline:1};
+  if(list){vars.listType="playlist";vars.list=list}
+  try{
+   ytPlayer=new YT.Player("ytPlayer",{width:"100%",height:"220",videoId:id,playerVars:vars,events:{
+    onReady:function(e){
+     if(seq!==playSeq)return;
+     try{e.target.playVideo()}catch(err){}
+     /* Respaldo: vigilar posición/duración por si el evento de
+        fin se pierde (pantalla bloqueada, cambio de app). Si el
+        link trae playlist propia de YouTube, ella avanza sola y
+        no cortamos la cola al terminar el primer video. */
+     if(list)return;
+     watchTimer=setInterval(function(){
+      if(seq!==playSeq||!ytPlayer)return;
+      try{
+       var st=ytPlayer.getPlayerState(),dur=ytPlayer.getDuration(),cur=ytPlayer.getCurrentTime();
+       if(st===0){advanceFromEnd(seq);return}
+       if(dur>0&&cur>=dur-0.7&&st!==2)advanceFromEnd(seq);
+      }catch(err){}
+     },1000);
+    },
+    onStateChange:function(e){
+     if(seq!==playSeq||list)return;
+     if(e.data===0)advanceFromEnd(seq); /* 0 = terminó */
+    },
+    onError:function(){if(seq===playSeq&&!list)scheduleAdvance(seq,2000)}
+   }});
+  }catch(err){
+   $("embed").innerHTML='<iframe allow="autoplay;encrypted-media;picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&rel=0"></iframe>';
+  }
+ });
+}
+function playSpotify(s,seq){
+ var uri=spUri(s.url);
+ $("embed").innerHTML='<p class="small">🟢 Spotify: sin Premium conectado en este navegador suenan unos 30 segundos y puede salir publicidad. Al terminar ese adelanto, la playlist sigue sola con la siguiente. Completa solo con Premium o en la app de Spotify.</p><div id="spPlayer"></div>';
+ if(!uri){scheduleAdvance(seq,1500);return}
+ ensureSpApi(function(api){
+  if(seq!==playSeq)return;
+  if(!api){
+   $("embed").innerHTML='<p class="small">🟢 Spotify: toca ▶️ dentro del reproductor. Sin Premium suenan unos 30 segundos.</p><iframe allow="autoplay;encrypted-media;fullscreen;picture-in-picture" loading="lazy" src="'+spEmbed(s.url)+'"></iframe>';
+   return;
+  }
+  var seenPlaying=false,lastPos=0,lastDur=0,lastPaused=true,lastAt=Date.now(),pausedSince=0;
+  try{
+   api.createController($("spPlayer"),{uri:uri,width:"100%",height:"220"},function(controller){
+    if(seq!==playSeq){try{controller.destroy()}catch(e){}return}
+    spController=controller;
+    controller.addListener("ready",function(){
+     if(seq!==playSeq)return;
+     try{controller.play()}catch(e){}
+    });
+    controller.addListener("playback_update",function(e){
+     if(seq!==playSeq||!e||!e.data)return;
+     lastPos=e.data.position||0;lastDur=e.data.duration||0;
+     lastPaused=!!e.data.isPaused;lastAt=Date.now();
+     if(!lastPaused){seenPlaying=true;pausedSince=0}
+     else if(seenPlaying&&!pausedSince)pausedSince=Date.now();
+    });
+    try{controller.play()}catch(e){}
+    /* Temporizador de respaldo: Spotify no manda un "terminó"
+       claro. Sin Premium el adelanto se pausa cerca de los 30 s;
+       con Premium la posición llega a la duración total. Si el
+       usuario pausa a propósito antes, no avanzamos. */
+    watchTimer=setInterval(function(){
+     if(seq!==playSeq)return;
+     var est=lastPos+(lastPaused?0:(Date.now()-lastAt));
+     if(seenPlaying&&lastDur>0&&est>=lastDur-600){advanceFromEnd(seq);return}
+     if(seenPlaying&&lastPaused&&pausedSince&&Date.now()-pausedSince>1500){
+      if(lastDur>0&&lastPos>=lastDur-2000){advanceFromEnd(seq);return}
+      if(lastPos>=29500&&lastPos<=33000&&(lastDur===0||lastPos<lastDur-2000)){advanceFromEnd(seq);return}
+     }
+    },700);
+   });
+  }catch(err){
+   $("embed").innerHTML='<iframe allow="autoplay;encrypted-media;fullscreen;picture-in-picture" loading="lazy" src="'+spEmbed(s.url)+'"></iframe>';
+  }
+ });
+}
 function playCurrent(){
  var s=queue[qIndex];if(!s)return;
+ var seq=++playSeq;
+ clearAdvance();
+ if(ytPlayer){try{ytPlayer.destroy()}catch(e){}ytPlayer=null}
+ if(spController){try{spController.destroy()}catch(e){}spController=null}
  currentSong=s;wantPlay=true;
- $("now").textContent="🎵 "+s.titulo+(s.artista?" — "+s.artista:"");
+ $("now").textContent="🎵 "+s.titulo+(s.artista?" — "+s.artista:"")+(queue.length>1?" · "+(qIndex+1)+" de "+queue.length:"");
  updateMediaSession();
  var audio=$("audio");
  if(s.tipo==="audio"){
   $("embed").innerHTML="";
   audio.src=s.storage_path?publicUrl(s.storage_path):s.url;
-  audio.play().then(updateMediaSession).catch(function(){wantPlay=false;updateMediaSession()});
+  var tries=0;
+  var tryPlay=function(){
+   if(seq!==playSeq)return;
+   audio.play().then(updateMediaSession).catch(function(){
+    /* Al avanzar con la pantalla bloqueada el primer play()
+       puede ser rechazado; reintentamos antes de rendirnos. */
+    if(seq===playSeq&&++tries<=3)setTimeout(tryPlay,600*tries);
+    else if(seq===playSeq){wantPlay=false;updateMediaSession()}
+   });
+  };
+  tryPlay();
  }else if(s.tipo==="youtube"){
   wantPlay=false;updateMediaSession();
   audio.pause();audio.removeAttribute("src");
-  var id=ytId(s.url),list=(s.url.match(/[?&]list=([A-Za-z0-9_-]+)/)||[])[1];
-  $("embed").innerHTML='<iframe allow="autoplay;encrypted-media;picture-in-picture" allowfullscreen src="https://www.youtube-nocookie.com/embed/'+id+'?autoplay=1&rel=0'+(list?"&list="+list:"")+'"></iframe>';
+  playYouTube(s,seq);
   window.scrollTo({top:0,behavior:"smooth"});
  }else if(s.tipo==="spotify"){
   wantPlay=false;updateMediaSession();
   audio.pause();audio.removeAttribute("src");
-  $("embed").innerHTML='<p class="small">🟢 Spotify: sin Premium conectado en este navegador suenan unos 30 segundos y puede salir publicidad. Completa solo con Premium o en la app de Spotify.</p><iframe allow="autoplay;encrypted-media;fullscreen;picture-in-picture" loading="lazy" src="'+spEmbed(s.url)+'"></iframe>';
+  playSpotify(s,seq);
   window.scrollTo({top:0,behavior:"smooth"});
  }
 }
@@ -415,7 +572,18 @@ $("nextBtn").onclick=function(){step(1)};
 $("prevBtn").onclick=function(){step(-1)};
 $("shuffleBtn").onclick=function(){shuffle=!shuffle;this.style.background=shuffle?"#ff2fb3":"#ffffff22"};
 $("repeatBtn").onclick=function(){repeat=!repeat;this.style.background=repeat?"#ff2fb3":"#ffffff22"};
-$("audio").onended=function(){if(repeat){$("audio").currentTime=0;$("audio").play().catch(function(){})}else step(1)};
+$("audio").addEventListener("ended",function(){
+ if(currentSong&&currentSong.tipo==="audio")advanceFromEnd(playSeq);
+});
+$("audio").addEventListener("error",function(){
+ /* Si un archivo no carga, no dejar la playlist atorada: saltar
+    al siguiente, pero sin girar en círculo si todos fallan. */
+ if(!currentSong||currentSong.tipo!=="audio"||!queue.length)return;
+ window._audioErrs=(window._audioErrs||0)+1;
+ if(window._audioErrs>=queue.length){window._audioErrs=0;return}
+ scheduleAdvance(playSeq,1800);
+});
+$("audio").addEventListener("playing",function(){window._audioErrs=0});
 function safeName(name){return name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"-").slice(-80)}
 function mimeFor(file){
  var ext=(file.name.split(".").pop()||"").toLowerCase();
