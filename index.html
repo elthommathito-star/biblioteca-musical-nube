@@ -45,7 +45,7 @@ select{padding:13px;border-radius:14px;border:1px solid #ffffff33;background:#1b
 label.check{display:flex;gap:10px;align-items:center;background:#0006;border-radius:14px;padding:13px;margin:8px 0;font-weight:800}
 label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
 .badge{display:inline-block;border-radius:999px;padding:3px 9px;background:#ffffff22;font-size:12px;font-weight:800}
-.songActions{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.songActions select{width:auto;flex:1;min-width:130px;padding:8px;margin:0;font-size:14px}
+.songActions{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}.mini.danger{background:#ff1744;color:#fff}.songActions select{width:auto;flex:1;min-width:130px;padding:8px;margin:0;font-size:14px}
 .folderHead{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.folderHead h3{flex:1;margin:4px 0}
 #lock{position:fixed;inset:0;z-index:80;background:linear-gradient(160deg,#12002bf5,#2b0057f5 45%,#001f3ff5);display:grid;place-items:center;padding:18px}
 #lock .card{width:min(460px,100%);text-align:center}
@@ -386,6 +386,31 @@ window.moveSong=async function(id,sel){
   s.carpeta_id=sel.value||null;paintSongs();
  }catch(e){alert("No se pudo mover: "+e.message);paintSongs()}
 };
+window.deleteSong=async function(id){
+ var s=null;songs.forEach(function(x){if(x.id===id)s=x});
+ if(!s||!isMine(s))return;
+ if(!confirm("¿Borrar para siempre \u201c"+s.titulo+"\u201d? Se elimina de la nube y ya no se podrá escuchar ni recuperar."))return;
+ try{
+  await refreshIfNeeded();
+  if(s.storage_path){
+   await api("/storage/v1/object/"+BUCKET,{method:"DELETE",body:JSON.stringify({prefixes:[s.storage_path]})});
+   delete signedCache[s.storage_path];
+  }
+  await api("/rest/v1/canciones?id=eq."+id,{method:"DELETE",headers:{"Prefer":"return=minimal"}});
+  songs=songs.filter(function(x){return x.id!==id});
+  var qi=queue.findIndex(function(x){return x.id===id});
+  if(qi>=0){queue.splice(qi,1);if(qi<qIndex)qIndex--}
+  if(currentSong&&currentSong.id===id){
+   wantPlay=false;cancelCrossfade();
+   try{activeAudio.pause();idleAudio.pause()}catch(e){}
+   currentSong=null;qIndex=-1;
+   $("now").textContent="Elige una canción";$("embed").innerHTML="";
+   if(typeof updateMediaSession==="function")updateMediaSession();
+  }
+  paintSongs();loadPlaylists();
+  alert("✅ Canción borrada de la nube.");
+ }catch(e){alert("No se pudo borrar: "+e.message)}
+};
 async function loadSongs(){
  try{
   songs=await api("/rest/v1/canciones?select=id,titulo,artista,tipo,url,storage_path,owner,carpeta_id,compartida,created_at&order=created_at.desc&limit=1000")||[];
@@ -418,7 +443,8 @@ function paintSongs(){
   var actions="";
   if(s._mine){
    actions='<div class="songActions"><button class="mini" onclick="toggleSongShare(\''+s.id+'\')">'+(s.compartida?"🔒 Dejar de compartir":"🌐 Compartir con otros usuarios")+'</button>'+
-   '<select onchange="moveSong(\''+s.id+'\',this)" aria-label="Mover a carpeta">'+folderOptions(s.carpeta_id||"",true)+'</select></div>';
+   '<select onchange="moveSong(\''+s.id+'\',this)" aria-label="Mover a carpeta">'+folderOptions(s.carpeta_id||"",true)+'</select>'+
+   '<button class="mini danger" onclick="deleteSong(\''+s.id+'\')">🗑️ Borrar canción</button></div>';
   }
   return '<div class="song"><div class="cover">'+coverHtml(s)+'</div><div class="meta"><b>'+esc(s.titulo)+'</b><span>'+esc(s.artista||"")+' · '+tipoLabel(s)+(f?' · 📂 '+esc(f.nombre):"")+'</span> '+badge+actions+'</div>'+
   '<button class="mini" onclick="addToPlaylistPrompt(\''+s.id+'\')">➕📃</button>'+
