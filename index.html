@@ -34,10 +34,10 @@ input::placeholder{color:#cfc4ee}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*
 .song{display:flex;gap:12px;align-items:center;background:#00000044;border-radius:16px;padding:12px;margin:10px 0}
 .cover{width:58px;height:58px;border-radius:14px;background:linear-gradient(135deg,#ff2fb3,#00d4ff);display:grid;place-items:center;font-size:28px;flex:0 0 auto;overflow:hidden}.cover img{width:100%;height:100%;object-fit:cover}
 .meta{flex:1;min-width:0}.meta b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.meta span{color:#d8c9ff;font-size:14px}
-.icon{width:52px;height:52px;border-radius:50%;border:0;background:#00e676;font-size:22px;cursor:pointer;flex:0 0 auto}.mini{border:0;border-radius:999px;padding:9px 12px;background:#ffffff22;color:#fff;font-weight:700;cursor:pointer}
+.icon{width:60px;height:60px;border-radius:50%;border:2px solid #ffffffcc;background:linear-gradient(145deg,#00f5a0,#00c853 55%,#009624);box-shadow:0 8px 22px #00e67655,inset 0 2px 3px #ffffffaa,inset 0 -5px 10px #00000033;cursor:pointer;flex:0 0 auto;display:grid;place-items:center;transition:transform .15s,box-shadow .15s}.icon i{display:block;width:24px;height:28px;margin-left:5px;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);filter:drop-shadow(0 2px 2px #0008)}.icon:hover{box-shadow:0 10px 28px #00e67688,inset 0 2px 3px #ffffffcc}.icon:active{transform:scale(.93)}.icon:focus-visible,.controls button:focus-visible{outline:3px solid #00e5ff;outline-offset:3px}.mini{border:0;border-radius:999px;padding:9px 12px;background:#ffffff22;color:#fff;font-weight:700;cursor:pointer}
 #player{position:fixed;left:0;right:0;bottom:0;background:#160033f2;border-top:2px solid #ff2fb3;padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:50}
 #now{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}audio{width:100%}
-.controls{display:flex;gap:8px;justify-content:center;margin-top:6px}.controls button{font-size:20px;padding:8px 16px;border-radius:999px;border:0;background:#ffffff22;color:#fff;cursor:pointer}
+.controls{display:flex;gap:8px;justify-content:center;margin-top:8px}.controls button{min-width:72px;min-height:54px;padding:6px 10px;border-radius:18px;border:1px solid #ffffff44;background:linear-gradient(160deg,#ffffff2e,#ffffff12);box-shadow:0 5px 14px #0006,inset 0 1px 2px #ffffff55;color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:23px;line-height:1;transition:transform .15s,background .15s}.controls button span{font-size:11px;font-weight:800;letter-spacing:.02em}.controls button:active{transform:scale(.94)}@media(max-width:380px){.controls button{min-width:64px}.icon{width:56px;height:56px}}
 #embed iframe{width:100%;height:220px;border:0;border-radius:16px;background:#000}
 .hide{display:none!important}.ok{color:#69f0ae}.err{color:#ff8a80}progress{width:100%;height:18px}
 .chip{display:inline-block;background:#ffffff22;border-radius:999px;padding:8px 14px;margin:4px;cursor:pointer;font-weight:700}.chip.on{background:#ff2fb3}
@@ -312,8 +312,8 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   </div>
  </details>
  <div class="controls">
-  <button id="prevBtn">⏮️</button><button id="shuffleBtn">🔀</button>
-  <button id="repeatBtn">🔁</button><button id="nextBtn">⏭️</button>
+  <button id="prevBtn" aria-label="Canción anterior" title="Anterior">⏮️<span>Anterior</span></button><button id="shuffleBtn" aria-label="Aleatorio" title="Aleatorio">🔀<span>Aleatorio</span></button>
+  <button id="repeatBtn" aria-label="Repetir" title="Repetir">🔁<span>Repetir</span></button><button id="nextBtn" aria-label="Canción siguiente" title="Siguiente">⏭️<span>Siguiente</span></button>
  </div>
 </div>
 
@@ -567,7 +567,7 @@ function paintSongs(){
   }
   return '<div class="song"><div class="cover">'+coverHtml(s)+'</div><div class="meta"><b>'+esc(s.titulo)+'</b><span>'+esc(s.artista||"")+' · '+tipoLabel(s)+(f?' · 📂 '+esc(f.nombre):"")+'</span> '+badge+actions+'</div>'+
   '<button class="mini" onclick="addToPlaylistPrompt(\''+s.id+'\')">➕📃</button>'+
-  '<button class="icon" onclick="playFromList('+i+')">▶️</button></div>';
+  '<button class="icon" aria-label="Reproducir '+esc(s.titulo)+'" title="Reproducir" onclick="playFromList('+i+')"><i></i></button></div>';
  }).join(""):'<div class="card">No hay música aquí. Tu música privada aparece al entrar con tu cuenta; sube la primera en ⬆️ Subir música.</div>';
 }
 $("q").oninput=paintSongs;
@@ -589,6 +589,7 @@ async function markMine(){songs.forEach(function(s){s._mine=isMine(s)})}
 var dj={trim:true,xfade:true,bass:0,mid:0,treble:0,xsec:5,hq:true,preloadNext:false};
 try{Object.assign(dj,JSON.parse(localStorage.getItem("bibmus_dj")||"{}"))}catch(e){}
 var activeAudio=$("audio"),idleAudio=$("audio2"),crossfading=false,xfadeSeq=-1,pendingNext=-1,fadeTimers=[];
+var preloadedNext=null,plannedNext=-1,xfadeState=null;
 var audioCtx=null,deckNodes=new WeakMap();
 function saveDj(){try{localStorage.setItem("bibmus_dj",JSON.stringify(dj))}catch(e){}}
 function paintDj(){
@@ -615,15 +616,38 @@ function prepareDeck(el){
  try{el.preservesPitch=true;el.mozPreservesPitch=true;el.webkitPreservesPitch=true}catch(e){}
  el.defaultPlaybackRate=1;el.playbackRate=1;el.muted=false;
 }
+function plannedNextIndex(){
+ if(queue.length<2)return -1;
+ if(shuffle){
+  if(plannedNext>=0&&plannedNext<queue.length&&plannedNext!==qIndex)return plannedNext;
+  var n;do{n=Math.floor(Math.random()*queue.length)}while(n===qIndex);
+  plannedNext=n;return n;
+ }
+ return (qIndex+1)%queue.length;
+}
+/* Precarga SIEMPRE la siguiente canción (URL firmada + audio) en el
+   deck libre, sin depender de ajustes. Fuera de la app / pantalla
+   bloqueada los temporizadores se congelan y pedir la URL firmada
+   al terminar puede fallar o hacer que Android rechace el play()
+   por llegar tarde (async). Con la siguiente ya cargada, al llegar
+   "ended" se cambia de deck y se reproduce en el mismo instante. */
 async function preloadNextTrack(seq){
- if(!dj.hq||!dj.preloadNext||shuffle||repeat||crossfading||queue.length<2)return;
- var nIdx=(qIndex+1)%queue.length,s=queue[nIdx];
- if(!s||s.tipo!=="audio"||!s.storage_path)return;
+ if(repeat||crossfading||queue.length<2)return;
+ var nIdx=plannedNextIndex(),s=queue[nIdx];
+ if(!s||s.tipo!=="audio"){preloadedNext=null;return}
+ if(preloadedNext&&preloadedNext.index===nIdx&&idleAudio.src===preloadedNext.url&&idleAudio.readyState>=2)return;
  try{
-  var u=await signedUrl(s.storage_path);
-  if(seq!==playSeq||crossfading)return;
+  var u=s.storage_path?await signedUrl(s.storage_path):s.url;
+  if(seq!==playSeq||crossfading||nIdx!==plannedNextIndex())return;
   var el=idleAudio;
-  if(el.src!==u){prepareDeck(el);el.pause();el.src=u;el.load()}
+  preloadedNext={index:nIdx,url:u,path:s.storage_path||""};
+  if(el.src!==u){
+   prepareDeck(el);el.pause();el.volume=1;el.muted=false;el.src=u;el.load();
+   el.addEventListener("loadedmetadata",function h(){
+    el.removeEventListener("loadedmetadata",h);
+    if(preloadedNext&&preloadedNext.url===u&&dj.trim&&el.duration>20){try{el.currentTime=5}catch(e){}}
+   });
+  }
  }catch(e){}
 }
 function ensureGraph(el){
@@ -674,42 +698,55 @@ function fadeDeck(el,from,to,ms){
 }
 function cancelCrossfade(){
  fadeTimers.forEach(function(t){clearInterval(t);clearTimeout(t)});fadeTimers=[];
- if(crossfading){idleAudio.pause();idleAudio.removeAttribute("src")}
- crossfading=false;xfadeSeq=-1;pendingNext=-1;
+ if(crossfading){idleAudio.pause();idleAudio.removeAttribute("src");preloadedNext=null}
+ crossfading=false;xfadeSeq=-1;pendingNext=-1;xfadeState=null;
  setDeckVol(activeAudio,1);setDeckVol(idleAudio,1);
 }
 function nextIndex(){
  if(!queue.length)return -1;
- if(shuffle&&queue.length>1){var n;do{n=Math.floor(Math.random()*queue.length)}while(n===qIndex);return n}
- return (qIndex+1)%queue.length;
+ return plannedNextIndex();
+}
+/* Termina el crossfade ya (cambio de deck) sin esperar el
+   temporizador: fuera de la app ese temporizador se congela y la
+   cola quedaba atorada en una sola canción. */
+function finishCrossfade(seq){
+ if(!xfadeState||seq!==xfadeState.seq)return;
+ var st=xfadeState;xfadeState=null;
+ fadeTimers.forEach(function(t){clearInterval(t);clearTimeout(t)});fadeTimers=[];
+ var incoming=st.incoming,outgoing=st.outgoing,s=st.song,nIdx=st.nIdx;
+ if(seq!==playSeq){crossfading=false;xfadeSeq=-1;pendingNext=-1;incoming.pause();setDeckVol(activeAudio,1);setDeckVol(idleAudio,1);return}
+ outgoing.pause();outgoing.removeAttribute("src");outgoing.classList.add("hide");
+ incoming.classList.remove("hide");
+ activeAudio=incoming;idleAudio=outgoing;
+ qIndex=nIdx;currentSong=s;playSeq++;crossfading=false;xfadeSeq=-1;pendingNext=-1;
+ plannedNext=-1;preloadedNext=null;
+ activeAudio.dataset.trimSeq=String(playSeq);activeAudio.dataset.seq=String(playSeq);activeAudio.muted=false;activeAudio.volume=1;
+ if(audioCtx&&audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
+ setDeckVol(activeAudio,1);setDeckVol(idleAudio,1);
+ setNow(s);
+ wantPlay=true;
+ if(activeAudio.paused)activeAudio.play().catch(function(){});
+ updateMediaSession();preloadNextTrack(playSeq);
 }
 async function startCrossfade(nIdx,ms,seq){
- if(crossfading||nIdx<0)return;
+ /* Sin crossfade fuera de la app: su temporizador se congela al
+    bloquear/cambiar de app. En segundo plano manda "ended" con la
+    siguiente ya precargada. */
+ if(crossfading||nIdx<0||document.visibilityState==="hidden")return;
  var s=queue[nIdx];if(!s||s.tipo!=="audio")return;
- crossfading=true;xfadeSeq=seq;pendingNext=nIdx;
+ crossfading=true;xfadeSeq=seq;pendingNext=nIdx;preloadedNext=null;
  var incoming=idleAudio,outgoing=activeAudio;
+ xfadeState={incoming:incoming,outgoing:outgoing,nIdx:nIdx,song:s,seq:seq};
  try{var srcUrl=s.storage_path?await signedUrl(s.storage_path):s.url;prepareDeck(incoming);if(incoming.src!==srcUrl)incoming.src=srcUrl}
- catch(e){crossfading=false;pendingNext=-1;return}
+ catch(e){crossfading=false;pendingNext=-1;xfadeState=null;return}
  if(seq!==playSeq||!crossfading)return;
  if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(incoming);
  setDeckVol(incoming,0);setDeckVol(outgoing,1);
  if(dj.trim){try{incoming.currentTime=5}catch(e){}}
- try{await incoming.play()}catch(e){crossfading=false;pendingNext=-1;setDeckVol(outgoing,1);if(seq===playSeq&&(outgoing.ended||(outgoing.duration&&outgoing.currentTime>=outgoing.duration-(dj.trim?5:0))))advanceFromEnd(seq);return}
+ try{await incoming.play()}catch(e){crossfading=false;pendingNext=-1;xfadeState=null;setDeckVol(outgoing,1);if(seq===playSeq&&(outgoing.ended||(outgoing.duration&&outgoing.currentTime>=outgoing.duration-(dj.trim?5:0))))advanceFromEnd(seq);return}
  if(seq!==playSeq||!crossfading){incoming.pause();return}
  fadeDeck(outgoing,1,0,ms);fadeDeck(incoming,0,1,ms);
- var done=setTimeout(function(){
-  fadeTimers.forEach(function(t){clearInterval(t)});fadeTimers=[];
-  if(seq!==playSeq){crossfading=false;xfadeSeq=-1;pendingNext=-1;incoming.pause();setDeckVol(activeAudio,1);setDeckVol(idleAudio,1);return}
-  outgoing.pause();outgoing.removeAttribute("src");outgoing.classList.add("hide");
-  incoming.classList.remove("hide");
-  activeAudio=incoming;idleAudio=outgoing;
-  qIndex=nIdx;currentSong=s;playSeq++;crossfading=false;xfadeSeq=-1;pendingNext=-1;
-  activeAudio.dataset.trimSeq=String(playSeq);activeAudio.dataset.seq=String(playSeq);activeAudio.muted=false;
-  if(audioCtx&&audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
-  setDeckVol(activeAudio,1);setDeckVol(idleAudio,1);
-  setNow(s);
-  wantPlay=true;updateMediaSession();preloadNextTrack(playSeq);
- },ms);
+ var done=setTimeout(function(){finishCrossfade(seq)},ms);
  fadeTimers.push(done);
 }
 function djTimeCheck(el){
@@ -720,7 +757,7 @@ function djTimeCheck(el){
  var endAt=el.duration-(dj.trim?5:0);
  var remain=endAt-el.currentTime;
  if(remain<=0){advanceFromEnd(playSeq);return}
- if(dj.xfade&&dj.xsec>0&&queue.length>1&&!repeat&&remain<=dj.xsec){
+ if(dj.xfade&&dj.xsec>0&&queue.length>1&&!repeat&&remain<=dj.xsec&&document.visibilityState!=="hidden"){
   var nIdx=nextIndex();
   if(queue[nIdx]&&queue[nIdx].tipo==="audio")startCrossfade(nIdx,Math.max(400,remain*1000),playSeq);
  }
@@ -1002,6 +1039,10 @@ function updateMediaSession(){
   }
   navigator.mediaSession.playbackState=wantPlay?"playing":"paused";
  }catch(e){}
+ /* Android puede soltar los handlers al salir de la app; se
+    re-registran para que ⏭️/⏮️ de la pantalla de bloqueo y el
+    avance al terminar sigan vivos en segundo plano. */
+ try{setupMediaSession()}catch(e){}
  updatePositionState();
 }
 function updatePositionState(){
@@ -1035,6 +1076,11 @@ setupMediaSession();
 document.addEventListener("visibilitychange",function(){
  var a=activeAudio;
  if(document.visibilityState==="hidden"){
+  /* Al salir de la app: nada de crossfade a medias (su
+     temporizador se congela) y siguiente canción precargada con
+     su URL firmada antes de que Android congele la página. */
+  if(crossfading)finishCrossfade(xfadeSeq);
+  preloadNextTrack(playSeq);
   updateMediaSession();
   if(wantPlay&&currentSong&&currentSong.tipo==="audio"&&a.paused&&!a.ended){
    setTimeout(function(){if(wantPlay&&a.paused&&!a.ended)a.play().catch(function(){})},250);
@@ -1046,7 +1092,7 @@ document.addEventListener("visibilitychange",function(){
 window.addEventListener("pagehide",function(){updateMediaSession()});
 [$("audio"),$("audio2")].forEach(function(a){
  a.addEventListener("play",function(){if(a!==activeAudio)return;wantPlay=true;updateMediaSession()});
- a.addEventListener("playing",function(){if(a!==activeAudio)return;wantPlay=true;updateMediaSession()});
+ a.addEventListener("playing",function(){if(a!==activeAudio)return;wantPlay=true;updateMediaSession();preloadNextTrack(playSeq)});
  a.addEventListener("pause",function(){
   if(a!==activeAudio)return;
   /* Pausa del usuario (botón/controls) vs pausa del sistema al bloquear:
@@ -1088,6 +1134,7 @@ function advanceFromEnd(seq){
  if(seq!==undefined&&seq!==playSeq)return;
  if(advancedSeq===playSeq)return;advancedSeq=playSeq;
  clearAdvance();
+ wantPlay=true;updateMediaSession();
  if(!queue.length)return;
  if(repeat){playCurrent();return}
  step(1);
@@ -1219,6 +1266,16 @@ function playSpotify(s,seq){
 async function playCurrent(){
  var s=queue[qIndex];if(!s)return;
  var seq=++playSeq;
+ /* ¿La siguiente ya está precargada en el deck libre? Entonces se
+    cambia de deck y se reproduce SIN await: fuera de la app pedir
+    la URL firmada en ese momento congela/rechaza el avance y solo
+    sonaba una canción. */
+ var usePre=!!(!crossfading&&s.tipo==="audio"&&preloadedNext&&preloadedNext.index===qIndex&&idleAudio.src===preloadedNext.url&&idleAudio.readyState>=2);
+ if(usePre){
+  var oldDeck=activeAudio;activeAudio=idleAudio;idleAudio=oldDeck;
+  idleAudio.pause();idleAudio.classList.add("hide");activeAudio.classList.remove("hide");
+ }
+ preloadedNext=null;plannedNext=-1;
  clearAdvance();cancelCrossfade();
  if(ytPlayer){try{ytPlayer.destroy()}catch(e){}ytPlayer=null}
  if(spController){try{spController.destroy()}catch(e){}spController=null}
@@ -1229,15 +1286,18 @@ async function playCurrent(){
  if(s.tipo==="audio"){
   $("embed").innerHTML="";
   prepareDeck(audio);
-  try{audio.src=s.storage_path?await signedUrl(s.storage_path):s.url}
-  catch(e){if(seq===playSeq){$("now").textContent="❌ No se pudo abrir: "+e.message;wantPlay=false;updateMediaSession()}return}
-  if(seq!==playSeq)return;
+  if(!usePre){
+   try{audio.src=s.storage_path?await signedUrl(s.storage_path):s.url}
+   catch(e){if(seq===playSeq){$("now").textContent="❌ No se pudo abrir: "+e.message;wantPlay=false;updateMediaSession()}return}
+   if(seq!==playSeq)return;
+  }
   audio.classList.remove("hide");idleAudio.classList.add("hide");
   audio.dataset.seq=String(seq);audio.muted=false;audio.volume=1;
   if(audioCtx&&audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
   setDeckVol(audio,1);setDeckVol(idleAudio,1);
   if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(audio);
-  if(dj.trim){audio.dataset.trimSeq="";try{audio.currentTime=5}catch(e){}}
+  if(dj.trim&&!usePre){audio.dataset.trimSeq="";try{audio.currentTime=5}catch(e){}}
+  if(usePre)audio.dataset.trimSeq=String(seq);
   var tries=0;
   var tryPlay=function(){
    if(seq!==playSeq)return;
@@ -1264,19 +1324,19 @@ async function playCurrent(){
 function step(d){
  if(!queue.length)return;
  if(d>0&&pendingNext>=0){qIndex=pendingNext}
- else if(shuffle&&queue.length>1){var n;do{n=Math.floor(Math.random()*queue.length)}while(n===qIndex);qIndex=n}
+ else if(d>0&&shuffle&&queue.length>1){qIndex=plannedNextIndex()}
  else qIndex=(qIndex+d+queue.length)%queue.length;
  playCurrent();
 }
 $("nextBtn").onclick=function(){step(1)};
 $("prevBtn").onclick=function(){step(-1)};
-$("shuffleBtn").onclick=function(){shuffle=!shuffle;this.style.background=shuffle?"#ff2fb3":"#ffffff22"};
-$("repeatBtn").onclick=function(){repeat=!repeat;this.style.background=repeat?"#ff2fb3":"#ffffff22"};
+$("shuffleBtn").onclick=function(){shuffle=!shuffle;this.style.background=shuffle?"#ff2fb3":"#ffffff22";plannedNext=-1;preloadedNext=null;preloadNextTrack(playSeq)};
+$("repeatBtn").onclick=function(){repeat=!repeat;this.style.background=repeat?"#ff2fb3":"#ffffff22";if(!repeat)preloadNextTrack(playSeq)};
 [$("audio"),$("audio2")].forEach(function(el){
 el.addEventListener("ended",function(){
  if(el!==activeAudio||crossfading)return;
  if(el.dataset.seq&&el.dataset.seq!==String(playSeq))return;
- if(currentSong&&currentSong.tipo==="audio")advanceFromEnd(playSeq);
+ if(currentSong&&currentSong.tipo==="audio"){wantPlay=true;updateMediaSession();advanceFromEnd(playSeq)}
 });
 el.addEventListener("error",function(){
  if(el!==activeAudio)return;
@@ -1658,7 +1718,7 @@ window.openPlaylist=async function(id,name){
   var list=items.map(function(it){return byId[it.cancion_id]}).filter(Boolean);
   window._plQueue=list;
   $("plSongs").innerHTML=list.length?list.map(function(s,i){
-   return '<div class="song"><div class="cover">'+coverHtml(s)+'</div><div class="meta"><b>'+esc(s.titulo)+'</b><span>'+esc(s.artista||"")+' · '+tipoLabel(s)+'</span></div><button class="icon" onclick="playPlaylist('+i+')">▶️</button></div>';
+   return '<div class="song"><div class="cover">'+coverHtml(s)+'</div><div class="meta"><b>'+esc(s.titulo)+'</b><span>'+esc(s.artista||"")+' · '+tipoLabel(s)+'</span></div><button class="icon" aria-label="Reproducir '+esc(s.titulo)+'" title="Reproducir" onclick="playPlaylist('+i+')"><i></i></button></div>';
   }).join(""):'<p class="small">Playlist vacía. En la biblioteca toca ➕📃 en una canción.</p>';
  }catch(e){$("plSongs").innerHTML='<p class="small err">No se pudo cargar.</p>'}
 };
