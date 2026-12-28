@@ -36,6 +36,14 @@ input::placeholder{color:#cfc4ee}.row{display:flex;gap:8px;flex-wrap:wrap}.row>*
 .meta{flex:1;min-width:0}.meta b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.meta span{color:#d8c9ff;font-size:14px}
 .icon{width:60px;height:60px;border-radius:50%;border:2px solid #ffffffcc;background:linear-gradient(145deg,#00f5a0,#00c853 55%,#009624);box-shadow:0 8px 22px #00e67655,inset 0 2px 3px #ffffffaa,inset 0 -5px 10px #00000033;cursor:pointer;flex:0 0 auto;display:grid;place-items:center;transition:transform .15s,box-shadow .15s}.icon i{display:block;width:24px;height:28px;margin-left:5px;background:#fff;clip-path:polygon(0 0,100% 50%,0 100%);filter:drop-shadow(0 2px 2px #0008)}.icon:hover{box-shadow:0 10px 28px #00e67688,inset 0 2px 3px #ffffffcc}.icon:active{transform:scale(.93)}.icon:focus-visible,.controls button:focus-visible{outline:3px solid #00e5ff;outline-offset:3px}.mini{border:0;border-radius:999px;padding:9px 12px;background:#ffffff22;color:#fff;font-weight:700;cursor:pointer}
 #player{position:fixed;left:0;right:0;bottom:0;background:#160033f2;border-top:2px solid #ff2fb3;padding:10px 14px calc(10px + env(safe-area-inset-bottom));z-index:50}
+#playerHead{display:flex;align-items:center;gap:10px}
+#playerHead #now{flex:1;min-width:0;margin-bottom:0}
+#playerToggle{flex:0 0 auto;border:1px solid #ffffff55;border-radius:999px;background:#ffffff22;color:#fff;font-weight:800;font-size:14px;padding:9px 14px;cursor:pointer}
+#playerToggle:active{transform:scale(.95)}
+#playerBody{margin-top:6px}
+body.player-collapsed{padding-bottom:84px}
+body.player-collapsed #adminTap{bottom:64px}
+body.player-collapsed #gearBtn{bottom:76px}
 #now{font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:6px}audio{width:100%}
 .controls{display:flex;gap:8px;justify-content:center;margin-top:8px}.controls button{min-width:72px;min-height:54px;padding:6px 10px;border-radius:18px;border:1px solid #ffffff44;background:linear-gradient(160deg,#ffffff2e,#ffffff12);box-shadow:0 5px 14px #0006,inset 0 1px 2px #ffffff55;color:#fff;cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-size:23px;line-height:1;transition:transform .15s,background .15s}.controls button span{font-size:11px;font-weight:800;letter-spacing:.02em}.controls button:active{transform:scale(.94)}@media(max-width:380px){.controls button{min-width:64px}.icon{width:56px;height:56px}}
 #embed iframe{width:100%;height:220px;border:0;border-radius:16px;background:#000}
@@ -164,6 +172,13 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   <p class="small">Tu música se queda en la nube y la escuchas siempre con tu cuenta, en cualquier teléfono.</p>
   <button class="btn" id="outBtn" style="width:100%">Cerrar sesión</button>
  </div>
+ <div class="card" id="switchAccountCard">
+  <h2>🔄 Cambiar cuenta / Administrador</h2>
+  <p class="small">¿Entraste con una cuenta de invitado o de prueba y no puedes salir? Toca el botón: se <b>cierra la sesión actual</b> y se <b>quita la clave de acceso guardada en este teléfono</b>, y se abre la ventana para entrar como <b>administrador</b> con tu correo y contraseña.</p>
+  <p class="small">✅ <b>No se borra tu música</b>: tus canciones, carpetas y playlists se quedan en la nube. Tampoco se quita el bloqueo de la app (PIN/patrón/huella).</p>
+  <button class="btn" id="switchAccountBtn" type="button" style="width:100%">🔄 Salir de esta cuenta y entrar como administrador</button>
+  <p id="switchAccountMsg" class="small"></p>
+ </div>
  <div class="card" id="appLockCard">
   <h2>🔐 Bloqueo de la app</h2>
   <p class="small">Protege la app en <b>este teléfono</b>: al abrirla pedirá tu desbloqueo antes de mostrar tu biblioteca. La música que ya suena no se detiene.</p>
@@ -220,6 +235,8 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   <p class="small">Escribe la clave personal que te dio el administrador. Quedará ligada a este teléfono y no funcionará en otro.</p>
   <input id="accessKey" placeholder="XXXX-XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters">
   <button class="btn" id="unlockBtn" style="width:100%">Entrar</button>
+  <button class="btn" id="lockAdminBtn" type="button" style="width:100%;margin-top:8px;background:#ffffff22">⚙️ Entrar como administrador / Cambiar cuenta</button>
+  <p class="small">Administrador: entra con tu correo y contraseña, sin clave de invitado. Tu música no se borra.</p>
   <p id="lockMsg" class="small"></p>
  </div>
 </div>
@@ -259,7 +276,8 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
 </div>
 
 <div id="player">
- <div id="now">🎵 Elige una canción</div>
+ <div id="playerHead"><div id="now">🎵 Elige una canción</div><button id="playerToggle" type="button" aria-expanded="true" aria-controls="playerBody" title="Ocultar o mostrar el reproductor">▼ Ocultar</button></div>
+ <div id="playerBody">
  <audio id="audio" controls controlsList="nodownload" preload="auto" crossorigin="anonymous"></audio>
  <audio id="audio2" controls controlsList="nodownload" preload="auto" crossorigin="anonymous" class="hide"></audio>
  <details id="djSettings">
@@ -315,6 +333,7 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   <button id="prevBtn" aria-label="Canción anterior" title="Anterior">⏮️<span>Anterior</span></button><button id="shuffleBtn" aria-label="Aleatorio" title="Aleatorio">🔀<span>Aleatorio</span></button>
   <button id="repeatBtn" aria-label="Repetir" title="Repetir">🔁<span>Repetir</span></button><button id="nextBtn" aria-label="Canción siguiente" title="Siguiente">⏭️<span>Siguiente</span></button>
  </div>
+ </div>
 </div>
 
 <script>
@@ -365,6 +384,37 @@ async function auth(kind){
 $("loginBtn").onclick=function(){auth("login")};
 $("regBtn").onclick=function(){auth("reg")};
 $("outBtn").onclick=async function(){try{await api("/auth/v1/logout",{method:"POST"})}catch(e){}saveSession(null);loadAll()};
+/* Cambiar cuenta / Administrador: cierra la sesión actual (invitado)
+   y quita la clave de acceso guardada en ESTE teléfono. NO borra
+   música, carpetas ni playlists de la nube, ni el bloqueo de la app,
+   ni la identidad de este teléfono (la clave sigue ligada a él). */
+async function switchAccount(){
+ if(!confirm("¿Salir de la cuenta actual y entrar como administrador?\n\nSe cierra esta sesión y se quita la clave de acceso guardada en este teléfono.\n\nTu música, carpetas y playlists NO se borran: se quedan en la nube."))return;
+ try{if(session)await api("/auth/v1/logout",{method:"POST"})}catch(e){}
+ saveSession(null);
+ try{localStorage.removeItem("bibmus_access")}catch(e){}
+ signedCache={};
+ $("accessKey").value="";$("pass").value="";$("adminPass").value="";
+ setUnlocked(false,"Sesión cerrada. Entra como administrador con tu correo y contraseña, o escribe una clave de acceso.");
+ msg("switchAccountMsg","✅ Sesión cerrada. Escribe tu correo de administrador en la ventana que se abrió.",true);
+ $("adminModal").classList.remove("hide");paintAdmin();
+ setTimeout(function(){$("adminEmail").focus()},60);
+ loadAll();
+}
+$("switchAccountBtn").onclick=switchAccount;
+$("lockAdminBtn").onclick=function(){$("adminModal").classList.remove("hide");paintAdmin();setTimeout(function(){$("adminEmail").focus()},60)};
+/* Reproductor inferior desplegable: ocultar/mostrar. La música sigue
+   sonando oculto; el estado se recuerda en este teléfono. */
+function setPlayerCollapsed(collapsed,save){
+ $("playerBody").classList.toggle("hide",!!collapsed);
+ document.body.classList.toggle("player-collapsed",!!collapsed);
+ var b=$("playerToggle");
+ b.textContent=collapsed?"▲ Mostrar reproductor":"▼ Ocultar";
+ b.setAttribute("aria-expanded",collapsed?"false":"true");
+ if(save!==false){try{localStorage.setItem("bibmus_player_collapsed",collapsed?"1":"0")}catch(e){}}
+}
+$("playerToggle").onclick=function(){setPlayerCollapsed(!$("playerBody").classList.contains("hide"))};
+try{setPlayerCollapsed(localStorage.getItem("bibmus_player_collapsed")==="1",false)}catch(e){}
 document.querySelectorAll("nav button").forEach(function(b){
  b.onclick=function(){
   document.querySelectorAll("nav button").forEach(function(x){x.classList.add("off")});
@@ -1818,7 +1868,7 @@ async function adminAuth(kind){
    if(!d.access_token){msg("adminMsg","✅ Cuenta creada. Confirma tu correo, corre otra vez el SQL para marcarte administrador y luego entra.",true);return}
   }else d=await api("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email:email,password:pass})});
   saveSession(d);
-  if(await paintAdmin())msg("adminMsg","✅ Bienvenido, administrador.",true);
+  if(await paintAdmin()){setUnlocked(true);msg("adminMsg","✅ Bienvenido, administrador. Ya puedes usar la app sin clave de invitado; cierra esta ventana con ✖ Cerrar.",true);loadAll()}
   else msg("adminMsg","Entraste, pero esta cuenta todavía no está marcada como administradora. Corre otra vez el SQL y vuelve a abrir ⚙️.");
  }catch(e){msg("adminMsg","No se pudo: "+e.message)}
 }
