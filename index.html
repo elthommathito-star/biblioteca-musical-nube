@@ -65,6 +65,13 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
 #schedSettings label.small{display:block;margin-top:8px;font-weight:800;color:#d8c9ff}
 #schedSettings input[type=time]{color-scheme:dark}
 #newKey{font-size:24px;font-weight:900;letter-spacing:2px;word-break:break-all;background:#0007;border:2px dashed #69f0ae;border-radius:14px;padding:14px}
+
+#appLockScreen{position:fixed;inset:0;z-index:200;background:linear-gradient(160deg,#12002b,#2b0057 45%,#001f3f);display:grid;place-items:center;padding:18px}
+#appLockScreen .card{width:min(460px,100%);text-align:center;background:#1b0040}
+#appLockScreen .lockIcon{font-size:54px;line-height:1}
+#appLockInput{text-align:center;font-size:22px;letter-spacing:4px}
+#appLockCard label.small{display:block;margin-top:8px;font-weight:800;color:#d8c9ff}
+#appLockCard button:disabled{opacity:.45}
 </style>
 </head>
 <body>
@@ -103,7 +110,8 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   <label class="check"><input type="checkbox" id="upShare"> 🌐 Compartir con otros usuarios</label>
   <p class="small">Sin marcar = 🔒 privada, solo para ti.</p>
   <input id="artist" placeholder="Artista (opcional)">
-  <input id="files" type="file" accept="audio/*" multiple>
+  <input id="files" type="file" accept="audio/*,.mp3,.wav,.flac,.ogg,.oga,.m4a,.aac,.webm" multiple>
+  <p class="small">🎧 <b>Calidad original:</b> la canción se sube tal cual, sin comprimir ni convertir. Para gran calidad sube WAV o FLAC; un MP3 conserva su calidad original, pero no recupera la que ya perdió. Máximo 50 MB por canción.</p>
   <progress id="prog" value="0" max="100" class="hide"></progress>
   <button class="btn" id="uploadBtn" style="width:100%">Subir a la nube</button>
   <p id="upMsg" class="small"></p>
@@ -144,6 +152,47 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   <p class="small">Tu música se queda en la nube y la escuchas siempre con tu cuenta, en cualquier teléfono.</p>
   <button class="btn" id="outBtn" style="width:100%">Cerrar sesión</button>
  </div>
+ <div class="card" id="appLockCard">
+  <h2>🔐 Bloqueo de la app</h2>
+  <p class="small">Protege la app en <b>este teléfono</b>: al abrirla pedirá tu desbloqueo antes de mostrar tu biblioteca. La música que ya suena no se detiene.</p>
+  <label class="small" for="appLockType">Tipo de desbloqueo</label>
+  <select id="appLockType">
+   <option value="none">Sin bloqueo</option>
+   <option value="pin">🔢 PIN con teclado numérico</option>
+   <option value="password">🔑 Contraseña</option>
+   <option value="fingerprint">👆 Huella digital / rostro del teléfono</option>
+  </select>
+  <div id="appLockSecretBox" class="hide">
+   <label class="small" id="appLockSecretLabel" for="appLockSecret">Nuevo PIN (4 a 8 números)</label>
+   <input id="appLockSecret" type="password" autocomplete="new-password" placeholder="Escríbelo aquí">
+   <input id="appLockSecret2" type="password" autocomplete="new-password" placeholder="Repítelo para confirmar">
+  </div>
+  <div id="appLockFingerBox" class="hide">
+   <p class="small">Al tocar <b>Guardar bloqueo</b>, el teléfono te pedirá registrar tu huella o rostro, igual que al desbloquear el teléfono. Requiere la página publicada por HTTPS y un teléfono compatible.</p>
+   <label class="small" for="appLockBackup">PIN de respaldo (obligatorio, 4 a 8 números)</label>
+   <input id="appLockBackup" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="Por si la huella no se reconoce">
+   <input id="appLockBackup2" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="Repite el PIN de respaldo">
+   <p class="small" id="appLockFingerNote"></p>
+  </div>
+  <div id="appLockCurrentBox" class="hide">
+   <label class="small" for="appLockCurrent">Para cambiar o quitar el bloqueo, confirma el actual</label>
+   <input id="appLockCurrent" type="password" autocomplete="current-password" placeholder="Tu desbloqueo actual">
+   <p class="small" id="appLockCurrentHint"></p>
+  </div>
+  <label class="small" for="appLockTimeout">Bloquear al salir de la app</label>
+  <select id="appLockTimeout">
+   <option value="0">Solo al abrir la app</option>
+   <option value="60">Después de 1 minuto fuera</option>
+   <option value="300">Después de 5 minutos fuera</option>
+   <option value="900">Después de 15 minutos fuera</option>
+  </select>
+  <div class="row">
+   <button class="btn" id="appLockSave" type="button">Guardar bloqueo</button>
+   <button class="btn" id="appLockNow" type="button">🔒 Bloquear ahora</button>
+  </div>
+  <p id="appLockMsg" class="small"></p>
+  <p class="small">El PIN o contraseña se guarda solo en este teléfono, cifrado con huella digital matemática (hash); nunca se envía a la nube. No lo olvides: sin él no se puede entrar, y borrar los datos del sitio también borra tu sesión.</p>
+ </div>
 </section>
 </div>
 
@@ -178,13 +227,30 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
  </div>
 </div>
 
+<div id="appLockScreen" class="hide" role="dialog" aria-modal="true" aria-label="Biblioteca Musical bloqueada">
+ <div class="card">
+  <div class="lockIcon">🔐</div>
+  <h2>Biblioteca Musical bloqueada</h2>
+  <p class="small" id="appLockScreenHint">Escribe tu PIN para entrar.</p>
+  <button class="btn hide" id="appLockFingerBtn" type="button" style="width:100%;margin-bottom:8px">👆 Desbloquear con huella</button>
+  <input id="appLockInput" type="password" autocomplete="off" placeholder="••••">
+  <button class="btn" id="appLockUnlockBtn" type="button" style="width:100%">Desbloquear</button>
+  <p id="appLockScreenMsg" class="small"></p>
+ </div>
+</div>
+
 <div id="player">
  <div id="now">🎵 Elige una canción</div>
- <audio id="audio" controls preload="auto" crossorigin="anonymous"></audio>
- <audio id="audio2" controls preload="auto" crossorigin="anonymous" class="hide"></audio>
+ <audio id="audio" controls controlsList="nodownload" preload="auto" crossorigin="anonymous"></audio>
+ <audio id="audio2" controls controlsList="nodownload" preload="auto" crossorigin="anonymous" class="hide"></audio>
  <details id="djSettings">
-  <summary>🎛️ Ajustes DJ / Anti-silencio</summary>
+  <summary>🎧 Calidad / Ajustes DJ / Anti-silencio</summary>
   <div class="djBody">
+   <h4>🎧 CALIDAD DE AUDIO</h4>
+   <label class="check"><input type="checkbox" id="djHq"> Calidad máxima: reproducir el archivo original, sin compresión ni conversión.</label>
+   <label class="check"><input type="checkbox" id="djPreload"> Precargar completa la siguiente canción (sin cortes, usa más datos).</label>
+   <p class="small" id="djHqMsg"></p>
+   <p class="small">Con calidad máxima el ecualizador no procesa el audio: WAV y FLAC suenan tal cual subieron y el MP3 conserva su calidad original. Si mueves Bajos/Medios/Agudos, la calidad máxima se apaga para aplicar la mesa DJ. YouTube y Spotify deciden su propia calidad.</p>
    <h4>🔇 OPCIONES ANTI-SILENCIO</h4>
    <label class="check"><input type="checkbox" id="djTrim"> Opción 1: Recortar 5 s del inicio y 5 s del final.</label>
    <label class="check"><input type="checkbox" id="djXfade"> Opción 2 · Crossfade: actual baja y siguiente sube de volumen.</label>
@@ -282,8 +348,9 @@ document.querySelectorAll("nav button").forEach(function(b){
  };
 });
 /* Bucket privado: lo privado NO se abre con link público. Cada
-   reproducción pide una URL firmada temporal; Supabase solo la da
-   si la canción es tuya o está compartida (RLS). */
+   reproducción pide una URL firmada temporal del objeto ORIGINAL
+   (sin parámetros de transformación/compresión); Supabase solo la
+   da si la canción es tuya o está compartida (RLS). */
 var signedCache={};
 async function signedUrl(path){
  var c=signedCache[path];
@@ -494,20 +561,49 @@ async function markMine(){songs.forEach(function(s){s._mine=isMine(s)})}
    WebAudio (bajos/medios/agudos) creado solo cuando se mueve un
    control de la mesa, para no tocar la reproducción ya probada si
    no se usa. Ajustes guardados en este teléfono. */
-var dj={trim:true,xfade:true,bass:0,mid:0,treble:0,xsec:5};
+var dj={trim:true,xfade:true,bass:0,mid:0,treble:0,xsec:5,hq:true,preloadNext:false};
 try{Object.assign(dj,JSON.parse(localStorage.getItem("bibmus_dj")||"{}"))}catch(e){}
 var activeAudio=$("audio"),idleAudio=$("audio2"),crossfading=false,xfadeSeq=-1,pendingNext=-1,fadeTimers=[];
 var audioCtx=null,deckNodes=new WeakMap();
 function saveDj(){try{localStorage.setItem("bibmus_dj",JSON.stringify(dj))}catch(e){}}
 function paintDj(){
+ $("djHq").checked=!!dj.hq;$("djPreload").checked=!!dj.preloadNext;
+ $("djHqMsg").textContent=dj.hq?"✅ Calidad máxima activada: archivo original, sin compresión ni conversión.":"Calidad máxima apagada: la mesa DJ puede procesar el audio.";
+ $("djHqMsg").className="small "+(dj.hq?"ok":"");
  $("djTrim").checked=!!dj.trim;$("djXfade").checked=!!dj.xfade;
  $("djBass").value=dj.bass;$("djMid").value=dj.mid;$("djTreble").value=dj.treble;$("djXsec").value=dj.xsec;
  $("djBassVal").textContent=dj.bass+" dB";$("djMidVal").textContent=dj.mid+" dB";
  $("djTrebleVal").textContent=dj.treble+" dB";$("djXsecVal").textContent=dj.xsec+" s";
 }
+function qualityLabel(s){
+ if(!s||s.tipo!=="audio")return "";
+ var path=String(s.storage_path||s.url||"").split("?")[0];
+ var ext=(path.split(".").pop()||"").toUpperCase();
+ if(!ext||ext.length>5||ext.indexOf("/")>=0)return dj.hq?" · Original":"";
+ return " · "+ext+(dj.hq?" original":"");
+}
+function setNow(s){
+ $("now").textContent="🎵 "+s.titulo+(s.artista?" — "+s.artista:"")+qualityLabel(s)+(queue.length>1?" · "+(qIndex+1)+" de "+queue.length:"");
+}
+function prepareDeck(el){
+ el.preload="auto";el.crossOrigin="anonymous";
+ try{el.preservesPitch=true;el.mozPreservesPitch=true;el.webkitPreservesPitch=true}catch(e){}
+ el.defaultPlaybackRate=1;el.playbackRate=1;el.muted=false;
+}
+async function preloadNextTrack(seq){
+ if(!dj.hq||!dj.preloadNext||shuffle||repeat||crossfading||queue.length<2)return;
+ var nIdx=(qIndex+1)%queue.length,s=queue[nIdx];
+ if(!s||s.tipo!=="audio"||!s.storage_path)return;
+ try{
+  var u=await signedUrl(s.storage_path);
+  if(seq!==playSeq||crossfading)return;
+  var el=idleAudio;
+  if(el.src!==u){prepareDeck(el);el.pause();el.src=u;el.load()}
+ }catch(e){}
+}
 function ensureGraph(el){
  var AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;
- if(!audioCtx)audioCtx=new AC();
+ if(!audioCtx){try{audioCtx=new AC({latencyHint:"playback"})}catch(e){audioCtx=new AC()}}
  if(audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
  var n=deckNodes.get(el);
  if(!n){
@@ -521,13 +617,13 @@ function ensureGraph(el){
    n={bass:bass,mid:mid,treble:treble,gain:gain};deckNodes.set(el,n);
   }catch(e){return null}
  }
- n.bass.gain.value=dj.bass;n.mid.gain.value=dj.mid;n.treble.gain.value=dj.treble;
+ n.bass.gain.value=dj.hq?0:dj.bass;n.mid.gain.value=dj.hq?0:dj.mid;n.treble.gain.value=dj.hq?0:dj.treble;
  return n;
 }
 function applyEq(){
  [activeAudio,idleAudio].forEach(function(el){
   var n=deckNodes.get(el);
-  if(n){n.bass.gain.value=dj.bass;n.mid.gain.value=dj.mid;n.treble.gain.value=dj.treble}
+  if(n){n.bass.gain.value=dj.hq?0:dj.bass;n.mid.gain.value=dj.hq?0:dj.mid;n.treble.gain.value=dj.hq?0:dj.treble}
  });
 }
 function setDeckVol(el,v){
@@ -567,10 +663,10 @@ async function startCrossfade(nIdx,ms,seq){
  var s=queue[nIdx];if(!s||s.tipo!=="audio")return;
  crossfading=true;xfadeSeq=seq;pendingNext=nIdx;
  var incoming=idleAudio,outgoing=activeAudio;
- try{incoming.src=s.storage_path?await signedUrl(s.storage_path):s.url}
+ try{var srcUrl=s.storage_path?await signedUrl(s.storage_path):s.url;prepareDeck(incoming);if(incoming.src!==srcUrl)incoming.src=srcUrl}
  catch(e){crossfading=false;pendingNext=-1;return}
  if(seq!==playSeq||!crossfading)return;
- if(dj.bass||dj.mid||dj.treble)ensureGraph(incoming);
+ if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(incoming);
  setDeckVol(incoming,0);setDeckVol(outgoing,1);
  if(dj.trim){try{incoming.currentTime=5}catch(e){}}
  try{await incoming.play()}catch(e){crossfading=false;pendingNext=-1;setDeckVol(outgoing,1);return}
@@ -583,8 +679,8 @@ async function startCrossfade(nIdx,ms,seq){
   activeAudio=incoming;idleAudio=outgoing;
   qIndex=nIdx;currentSong=s;playSeq++;crossfading=false;xfadeSeq=-1;pendingNext=-1;
   setDeckVol(activeAudio,1);setDeckVol(idleAudio,1);
-  $("now").textContent="🎵 "+s.titulo+(s.artista?" — "+s.artista:"")+(queue.length>1?" · "+(qIndex+1)+" de "+queue.length:"");
-  wantPlay=true;updateMediaSession();
+  setNow(s);
+  wantPlay=true;updateMediaSession();preloadNextTrack(playSeq);
  },ms);
  fadeTimers.push(done);
 }
@@ -599,12 +695,17 @@ function djTimeCheck(el){
   if(queue[nIdx]&&queue[nIdx].tipo==="audio")startCrossfade(nIdx,Math.max(400,remain*1000),playSeq);
  }
 }
+$("djHq").onchange=function(){dj.hq=this.checked;saveDj();paintDj();applyEq();if(currentSong)setNow(currentSong);preloadNextTrack(playSeq)};
+$("djPreload").onchange=function(){dj.preloadNext=this.checked;saveDj();preloadNextTrack(playSeq)};
 $("djTrim").onchange=function(){dj.trim=this.checked;saveDj()};
 $("djXfade").onchange=function(){dj.xfade=this.checked;saveDj()};
 [["djBass","bass"],["djMid","mid"],["djTreble","treble"]].forEach(function(pair){
  $(pair[0]).oninput=function(){
-  dj[pair[1]]=Number(this.value);paintDj();saveDj();
-  ensureGraph(activeAudio);ensureGraph(idleAudio);applyEq();
+  dj[pair[1]]=Number(this.value);
+  if(dj.hq&&dj[pair[1]]!==0)dj.hq=false;
+  paintDj();saveDj();
+  if(!dj.hq){ensureGraph(activeAudio);ensureGraph(idleAudio);applyEq()}
+  if(currentSong)setNow(currentSong);
  };
 });
 $("djXsec").oninput=function(){dj.xsec=Number(this.value);paintDj();saveDj()};
@@ -1023,22 +1124,23 @@ async function playCurrent(){
  if(ytPlayer){try{ytPlayer.destroy()}catch(e){}ytPlayer=null}
  if(spController){try{spController.destroy()}catch(e){}spController=null}
  currentSong=s;wantPlay=true;
- $("now").textContent="🎵 "+s.titulo+(s.artista?" — "+s.artista:"")+(queue.length>1?" · "+(qIndex+1)+" de "+queue.length:"");
+ setNow(s);
  updateMediaSession();
  var audio=activeAudio;
  if(s.tipo==="audio"){
   $("embed").innerHTML="";
+  prepareDeck(audio);
   try{audio.src=s.storage_path?await signedUrl(s.storage_path):s.url}
   catch(e){if(seq===playSeq){$("now").textContent="❌ No se pudo abrir: "+e.message;wantPlay=false;updateMediaSession()}return}
   if(seq!==playSeq)return;
   audio.classList.remove("hide");idleAudio.classList.add("hide");
   setDeckVol(audio,1);
-  if(dj.bass||dj.mid||dj.treble)ensureGraph(audio);
+  if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(audio);
   if(dj.trim){audio.dataset.trimSeq="";try{audio.currentTime=5}catch(e){}}
   var tries=0;
   var tryPlay=function(){
    if(seq!==playSeq)return;
-   audio.play().then(updateMediaSession).catch(function(){
+   audio.play().then(function(){updateMediaSession();preloadNextTrack(seq)}).catch(function(){
     /* Al avanzar con la pantalla bloqueada el primer play()
        puede ser rechazado; reintentamos antes de rendirnos. */
     if(seq===playSeq&&++tries<=3)setTimeout(tryPlay,600*tries);
@@ -1616,6 +1718,221 @@ async function loadAll(){await refreshIfNeeded();paintUser();await loadFolders()
  await loadAll();
  await receiveSharedFiles();
  maybeUploadShared();
+})();
+</script>
+
+<script>
+/* Bloqueo de la app en este teléfono: PIN, contraseña o huella/rostro
+   del teléfono (WebAuthn). Es una barrera local de la app; el PIN o
+   contraseña se guarda solo como hash con sal en este teléfono. */
+(function(){
+"use strict";
+var KEY="bibmus_app_lock_v1",TRY_KEY="bibmus_app_lock_try_v1";
+var $l=function(id){return document.getElementById(id)};
+function cfg(){try{return JSON.parse(localStorage.getItem(KEY)||"null")}catch(e){return null}}
+function saveCfg(c){if(c)localStorage.setItem(KEY,JSON.stringify(c));else localStorage.removeItem(KEY)}
+function msg(t,ok){var e=$l("appLockMsg");e.textContent=t;e.className="small "+(ok?"ok":"err")}
+function smsg(t,ok){var e=$l("appLockScreenMsg");e.textContent=t;e.className="small "+(ok?"ok":"err")}
+function randHex(n){var a=new Uint8Array(n);crypto.getRandomValues(a);return Array.from(a,function(b){return b.toString(16).padStart(2,"0")}).join("")}
+async function hashSecret(secret,salt){
+ if(crypto.subtle&&crypto.subtle.digest){
+  var buf=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(salt+":"+secret));
+  return Array.from(new Uint8Array(buf),function(b){return b.toString(16).padStart(2,"0")}).join("");
+ }
+ var h1=0x811c9dc5,h2=0x01000193,str=salt+":"+secret;
+ for(var r=0;r<5000;r++)for(var i=0;i<str.length;i++){h1^=str.charCodeAt(i);h1=Math.imul(h1,0x01000193);h2=Math.imul(h2^h1,0x85ebca6b)}
+ return (h1>>>0).toString(16)+(h2>>>0).toString(16);
+}
+async function makeHash(secret){var salt=randHex(16);return{salt:salt,hash:await hashSecret(secret,salt)}}
+async function checkHash(secret,salt,hash){if(!secret||!salt||!hash)return false;return (await hashSecret(secret,salt))===hash}
+function b64url(buf){var b=new Uint8Array(buf),s="";for(var i=0;i<b.length;i++)s+=String.fromCharCode(b[i]);return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")}
+function unb64url(s){s=s.replace(/-/g,"+").replace(/_/g,"/");while(s.length%4)s+="=";var bin=atob(s),a=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);return a.buffer}
+function fingerAvailable(){return !!(window.PublicKeyCredential&&navigator.credentials&&navigator.credentials.create&&navigator.credentials.get&&window.isSecureContext&&(location.protocol==="https:"||location.hostname==="localhost"))}
+async function registerFinger(){
+ if(!fingerAvailable())throw new Error("Este teléfono o navegador no permite huella en páginas web. Usa PIN o contraseña.");
+ if(PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable){
+  var ok=await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  if(!ok)throw new Error("No se encontró huella/rostro disponible en este teléfono. Actívalo en los ajustes del teléfono o usa PIN.");
+ }
+ var userId=new Uint8Array(16);crypto.getRandomValues(userId);
+ var cred=await navigator.credentials.create({publicKey:{
+  challenge:crypto.getRandomValues(new Uint8Array(32)),
+  rp:{name:"Biblioteca Musical",id:location.hostname},
+  user:{id:userId,name:"biblioteca-musical",displayName:"Biblioteca Musical"},
+  pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-257}],
+  authenticatorSelection:{authenticatorAttachment:"platform",userVerification:"required",residentKey:"preferred"},
+  timeout:60000,attestation:"none"
+ }});
+ if(!cred)throw new Error("No se pudo registrar la huella.");
+ return b64url(cred.rawId);
+}
+async function verifyFinger(credId){
+ if(!fingerAvailable())throw new Error("La huella no está disponible aquí. Usa tu PIN de respaldo.");
+ var assertion=await navigator.credentials.get({publicKey:{
+  challenge:crypto.getRandomValues(new Uint8Array(32)),
+  allowCredentials:[{id:unb64url(credId),type:"public-key",transports:["internal"]}],
+  userVerification:"required",timeout:60000
+ }});
+ if(!assertion)throw new Error("No se reconoció la huella.");
+ return true;
+}
+function fingerError(e){
+ if(e&&(e.name==="NotAllowedError"||e.name==="AbortError"))return "Se canceló o no se reconoció la huella. Inténtalo otra vez o usa tu PIN de respaldo.";
+ return (e&&e.message)||"No se pudo usar la huella.";
+}
+function paintType(){
+ var t=$l("appLockType").value;
+ $l("appLockSecretBox").classList.toggle("hide",t!=="pin"&&t!=="password");
+ $l("appLockFingerBox").classList.toggle("hide",t!=="fingerprint");
+ if(t==="pin"){
+  $l("appLockSecretLabel").textContent="Nuevo PIN (4 a 8 números)";
+  $l("appLockSecret").inputMode="numeric";$l("appLockSecret").maxLength=8;
+  $l("appLockSecret2").inputMode="numeric";$l("appLockSecret2").maxLength=8;
+ }else if(t==="password"){
+  $l("appLockSecretLabel").textContent="Nueva contraseña (mínimo 6 caracteres)";
+  $l("appLockSecret").inputMode="text";$l("appLockSecret").removeAttribute("maxlength");
+  $l("appLockSecret2").inputMode="text";$l("appLockSecret2").removeAttribute("maxlength");
+ }
+ var c=cfg();
+ $l("appLockFingerNote").textContent=(c&&c.type==="fingerprint")
+  ?"Ya tienes huella registrada en este teléfono. Deja el PIN de respaldo vacío para conservar el actual, o escribe uno nuevo para cambiarlo."
+  :"";
+}
+function paintSettings(){
+ var c=cfg();
+ $l("appLockType").value=c?c.type:"none";
+ $l("appLockTimeout").value=String(c&&c.timeout!=null?c.timeout:60);
+ $l("appLockCurrentBox").classList.toggle("hide",!c);
+ $l("appLockNow").disabled=!c;
+ if(c){
+  $l("appLockCurrent").inputMode=(c.type==="pin"||c.type==="fingerprint")?"numeric":"text";
+  $l("appLockCurrentHint").textContent=c.type==="fingerprint"
+   ?"Deja este campo vacío para confirmar con tu huella, o escribe tu PIN de respaldo."
+   :"Escribe tu "+(c.type==="pin"?"PIN":"contraseña")+" actual para poder cambiarlo o quitarlo.";
+ }
+ paintType();
+}
+async function verifyCurrent(c){
+ if(!c)return true;
+ var cur=$l("appLockCurrent").value;
+ if(c.type==="pin"||c.type==="password"){
+  if(await checkHash(cur,c.salt,c.hash))return true;
+  throw new Error("El desbloqueo actual no es correcto.");
+ }
+ if(c.type==="fingerprint"){
+  if(cur){
+   if(await checkHash(cur,c.backupSalt,c.backupHash))return true;
+   throw new Error("El PIN de respaldo no es correcto.");
+  }
+  try{await verifyFinger(c.credId)}catch(e){throw new Error(fingerError(e))}
+  return true;
+ }
+ return true;
+}
+$l("appLockType").addEventListener("change",paintType);
+$l("appLockSave").addEventListener("click",async function(){
+ var btn=this;btn.disabled=true;
+ try{
+  var old=cfg(),type=$l("appLockType").value,timeout=parseInt($l("appLockTimeout").value,10)||0;
+  await verifyCurrent(old);
+  if(type==="none"){
+   saveCfg(null);msg("✅ Bloqueo de la app desactivado.",true);
+  }else if(type==="pin"||type==="password"){
+   var secret=$l("appLockSecret").value,secret2=$l("appLockSecret2").value;
+   if(!secret&&!secret2&&old&&old.type===type){
+    saveCfg({type:type,timeout:timeout,salt:old.salt,hash:old.hash});
+   }else{
+    if(type==="pin"&&!/^\d{4,8}$/.test(secret))throw new Error("El PIN debe tener de 4 a 8 números.");
+    if(type==="password"&&secret.length<6)throw new Error("La contraseña debe tener mínimo 6 caracteres.");
+    if(secret!==secret2)throw new Error("No coinciden. Escríbelo igual en los dos campos.");
+    var h=await makeHash(secret);
+    saveCfg({type:type,timeout:timeout,salt:h.salt,hash:h.hash});
+   }
+   msg("✅ Bloqueo guardado. Al abrir la app pedirá tu "+(type==="pin"?"PIN":"contraseña")+".",true);
+  }else if(type==="fingerprint"){
+   var backup=$l("appLockBackup").value,backup2=$l("appLockBackup2").value;
+   var keepOld=old&&old.type==="fingerprint"&&old.credId;
+   var backupSalt=keepOld?old.backupSalt:null,backupHash=keepOld?old.backupHash:null;
+   if(backup||backup2||!backupHash){
+    if(!/^\d{4,8}$/.test(backup))throw new Error("El PIN de respaldo debe tener de 4 a 8 números.");
+    if(backup!==backup2)throw new Error("El PIN de respaldo no coincide en los dos campos.");
+    var bh=await makeHash(backup);backupSalt=bh.salt;backupHash=bh.hash;
+   }
+   var credId=keepOld?old.credId:null;
+   if(!credId){
+    msg("👆 Confirma con tu huella o rostro en la ventana del teléfono...",true);
+    try{credId=await registerFinger()}catch(e){throw new Error(fingerError(e))}
+   }
+   saveCfg({type:"fingerprint",timeout:timeout,credId:credId,backupSalt:backupSalt,backupHash:backupHash});
+   msg("✅ Bloqueo con huella guardado. Al abrir la app pedirá tu huella o rostro, con PIN de respaldo.",true);
+  }
+  ["appLockSecret","appLockSecret2","appLockBackup","appLockBackup2","appLockCurrent"].forEach(function(id){$l(id).value=""});
+  paintSettings();
+ }catch(e){msg("⚠️ "+e.message)}
+ btn.disabled=false;
+});
+function tries(){try{return JSON.parse(localStorage.getItem(TRY_KEY)||"{}")}catch(e){return{}}}
+function setTries(t){localStorage.setItem(TRY_KEY,JSON.stringify(t))}
+function waitLeft(){var t=tries();return Math.max(0,Math.ceil(((t.until||0)-Date.now())/1000))}
+function failed(){
+ var t=tries();t.n=(t.n||0)+1;
+ if(t.n>=5){t.until=Date.now()+30000;t.n=0;setTries(t);return "Demasiados intentos. Espera 30 segundos."}
+ setTries(t);return "No es correcto. Te quedan "+(5-t.n)+" intentos.";
+}
+function unlocked(){
+ setTries({});$l("appLockInput").value="";smsg("",true);
+ $l("appLockScreen").classList.add("hide");
+}
+function lockNow(){
+ var c=cfg();if(!c)return;
+ var input=$l("appLockInput"),fingerBtn=$l("appLockFingerBtn"),unlockBtn=$l("appLockUnlockBtn");
+ fingerBtn.classList.toggle("hide",c.type!=="fingerprint");
+ if(c.type==="pin"){
+  $l("appLockScreenHint").textContent="Escribe tu PIN con el teclado para entrar.";
+  input.classList.remove("hide");unlockBtn.classList.remove("hide");
+  input.inputMode="numeric";input.maxLength=8;input.placeholder="••••";
+ }else if(c.type==="password"){
+  $l("appLockScreenHint").textContent="Escribe tu contraseña para entrar.";
+  input.classList.remove("hide");unlockBtn.classList.remove("hide");
+  input.inputMode="text";input.removeAttribute("maxlength");input.placeholder="Contraseña";
+ }else if(c.type==="fingerprint"){
+  $l("appLockScreenHint").textContent="Toca el botón y confirma con tu huella o rostro, igual que al desbloquear el teléfono. También puedes usar tu PIN de respaldo.";
+  input.classList.remove("hide");unlockBtn.classList.remove("hide");
+  input.inputMode="numeric";input.maxLength=8;input.placeholder="PIN de respaldo";
+ }
+ input.value="";smsg("",true);
+ $l("appLockScreen").classList.remove("hide");
+ setTimeout(function(){if(c.type!=="fingerprint")input.focus()},150);
+}
+async function tryUnlock(){
+ var c=cfg();if(!c){unlocked();return}
+ var w=waitLeft();if(w>0){smsg("Espera "+w+" segundos para volver a intentarlo.");return}
+ var val=$l("appLockInput").value,ok=false;
+ if(c.type==="pin"||c.type==="password")ok=await checkHash(val,c.salt,c.hash);
+ else if(c.type==="fingerprint")ok=await checkHash(val,c.backupSalt,c.backupHash);
+ if(ok)unlocked();else{smsg("⚠️ "+failed());$l("appLockInput").select()}
+}
+$l("appLockUnlockBtn").addEventListener("click",tryUnlock);
+$l("appLockInput").addEventListener("keydown",function(e){if(e.key==="Enter")tryUnlock()});
+$l("appLockFingerBtn").addEventListener("click",async function(){
+ var c=cfg();if(!c||c.type!=="fingerprint")return;
+ var w=waitLeft();if(w>0){smsg("Espera "+w+" segundos para volver a intentarlo.");return}
+ this.disabled=true;smsg("👆 Confirma con tu huella o rostro...",true);
+ try{await verifyFinger(c.credId);unlocked()}
+ catch(e){smsg("⚠️ "+fingerError(e))}
+ this.disabled=false;
+});
+$l("appLockNow").addEventListener("click",lockNow);
+var hiddenAt=0;
+document.addEventListener("visibilitychange",function(){
+ if(document.hidden){hiddenAt=Date.now();return}
+ var c=cfg();if(!c||!hiddenAt)return;
+ var timeout=c.timeout==null?60:c.timeout;
+ if(timeout>0&&(Date.now()-hiddenAt)>=timeout*1000)lockNow();
+ hiddenAt=0;
+});
+paintSettings();
+lockNow();
 })();
 </script>
 </body>
