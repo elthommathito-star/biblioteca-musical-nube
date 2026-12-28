@@ -75,12 +75,12 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
 .patternWrap{width:min(300px,86vw);margin:12px auto;text-align:center}
 .patternGrid{position:relative;width:100%;aspect-ratio:1;background:#0007;border:1px solid #ffffff2a;border-radius:24px;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
 .patternGrid svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
-.patternGrid polyline{fill:none;stroke:#00e5ff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 5px #00e5ff)}
-.patternGrid.bad polyline{stroke:#ff5252;filter:drop-shadow(0 0 5px #ff5252)}
-.patternGrid.good polyline{stroke:#69f0ae;filter:drop-shadow(0 0 5px #69f0ae)}
+.patternGrid polyline{fill:none;stroke:#00e5ff;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 2px #00e5ff)}
+.patternGrid.bad polyline{stroke:#ff5252;filter:drop-shadow(0 0 2px #ff5252)}
+.patternGrid.good polyline{stroke:#69f0ae;filter:drop-shadow(0 0 2px #69f0ae)}
 .patternDot{position:absolute;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;display:grid;place-items:center;pointer-events:none}
 .patternDot:before{content:"";width:18px;height:18px;border-radius:50%;background:#d8c9ff;border:3px solid #7b2fff;box-shadow:0 0 0 7px #ffffff14;transition:.12s}
-.patternDot.on:before{width:24px;height:24px;background:#00e5ff;border-color:#fff;box-shadow:0 0 18px #00e5ff}
+.patternDot.on:before{width:21px;height:21px;background:#00e5ff;border-color:#fff;box-shadow:0 0 10px #00e5ff}
 .patternGrid.bad .patternDot.on:before{background:#ff5252;box-shadow:0 0 18px #ff5252}
 .patternGrid.good .patternDot.on:before{background:#69f0ae;box-shadow:0 0 18px #69f0ae}
 .patternStatus{min-height:20px;margin:8px 0 4px}
@@ -282,8 +282,14 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   </div>
  </details>
  <details id="schedSettings">
-  <summary>⏰ Horario encender / apagar</summary>
+  <summary id="schedSummary">⏰ Horario / ⏱️ Temporizador de apagado</summary>
   <div class="djBody">
+   <h4>⏱️ TEMPORIZADOR DE APAGADO (como la TV)</h4>
+   <div id="sleepBtns">
+    <span class="chip on" data-sleep="0">Apagado</span><span class="chip" data-sleep="30">30 min</span><span class="chip" data-sleep="60">60 min</span><span class="chip" data-sleep="90">90 min</span><span class="chip" data-sleep="120">120 min</span>
+   </div>
+   <p class="small" id="sleepMsg">Temporizador apagado. Elige 30, 60, 90 o 120 minutos y la música se detendrá sola.</p>
+   <h4>⏰ HORARIO ENCENDER / APAGAR</h4>
    <label class="check"><input type="checkbox" id="schedOn"> Activar horario tipo alarma</label>
    <div class="row">
     <div><label class="small" for="schedStart">▶️ Encender a las</label><input type="time" id="schedStart"></div>
@@ -688,15 +694,18 @@ async function startCrossfade(nIdx,ms,seq){
  if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(incoming);
  setDeckVol(incoming,0);setDeckVol(outgoing,1);
  if(dj.trim){try{incoming.currentTime=5}catch(e){}}
- try{await incoming.play()}catch(e){crossfading=false;pendingNext=-1;setDeckVol(outgoing,1);return}
+ try{await incoming.play()}catch(e){crossfading=false;pendingNext=-1;setDeckVol(outgoing,1);if(seq===playSeq&&(outgoing.ended||(outgoing.duration&&outgoing.currentTime>=outgoing.duration-(dj.trim?5:0))))advanceFromEnd(seq);return}
  if(seq!==playSeq||!crossfading){incoming.pause();return}
  fadeDeck(outgoing,1,0,ms);fadeDeck(incoming,0,1,ms);
  var done=setTimeout(function(){
-  if(seq!==playSeq)return;
+  fadeTimers.forEach(function(t){clearInterval(t)});fadeTimers=[];
+  if(seq!==playSeq){crossfading=false;xfadeSeq=-1;pendingNext=-1;incoming.pause();setDeckVol(activeAudio,1);setDeckVol(idleAudio,1);return}
   outgoing.pause();outgoing.removeAttribute("src");outgoing.classList.add("hide");
   incoming.classList.remove("hide");
   activeAudio=incoming;idleAudio=outgoing;
   qIndex=nIdx;currentSong=s;playSeq++;crossfading=false;xfadeSeq=-1;pendingNext=-1;
+  activeAudio.dataset.trimSeq=String(playSeq);activeAudio.dataset.seq=String(playSeq);activeAudio.muted=false;
+  if(audioCtx&&audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
   setDeckVol(activeAudio,1);setDeckVol(idleAudio,1);
   setNow(s);
   wantPlay=true;updateMediaSession();preloadNextTrack(playSeq);
@@ -704,7 +713,9 @@ async function startCrossfade(nIdx,ms,seq){
  fadeTimers.push(done);
 }
 function djTimeCheck(el){
- if(el!==activeAudio||crossfading||!currentSong||currentSong.tipo!=="audio")return;
+ if(el!==activeAudio||!currentSong||currentSong.tipo!=="audio")return;
+ if(audioCtx&&audioCtx.state==="suspended"&&wantPlay&&!el.paused)audioCtx.resume().catch(function(){});
+ if(crossfading)return;
  if(!el.duration||!isFinite(el.duration)||el.duration<=20)return;
  var endAt=el.duration-(dj.trim?5:0);
  var remain=endAt-el.currentTime;
@@ -900,6 +911,74 @@ paintSched();
 setInterval(schedTick,15000);
 setTimeout(schedTick,3000);
 
+/* ===== Temporizador de apagado tipo TV: 30/60/90/120 min =====
+   Al elegir un tiempo empieza la cuenta atrás de inmediato,
+   aunque la música esté en pausa. Al llegar a cero detiene
+   todo: archivos, YouTube y Spotify. La hora de apagado se
+   guarda en el teléfono, así que si la app se recarga sigue
+   contando. «Apagado» lo cancela. */
+var sleepMin=0,sleepUntil=0,sleepTimer=null;
+try{
+ var sleepSaved=JSON.parse(localStorage.getItem("bibmus_sleep")||"null");
+ if(sleepSaved&&sleepSaved.until>Date.now()){sleepMin=sleepSaved.min||0;sleepUntil=sleepSaved.until}
+ else localStorage.removeItem("bibmus_sleep");
+}catch(e){}
+function sleepFmt(ms){
+ var sec=Math.max(0,Math.ceil(ms/1000)),h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),ss=sec%60;
+ return (h?h+":":"")+String(m).padStart(2,"0")+":"+String(ss).padStart(2,"0");
+}
+function sleepPaint(){
+ document.querySelectorAll("#sleepBtns .chip").forEach(function(c){
+  c.classList.toggle("on",Number(c.getAttribute("data-sleep"))===sleepMin);
+ });
+ var sum=$("schedSummary"),el=$("sleepMsg");
+ if(sleepUntil>Date.now()){
+  var left=sleepUntil-Date.now(),at=new Date(sleepUntil);
+  var hh=String(at.getHours()).padStart(2,"0")+":"+String(at.getMinutes()).padStart(2,"0");
+  if(sum)sum.textContent="⏱️ Se apaga en "+sleepFmt(left)+" · ⏰ Horario";
+  if(el)el.textContent="⏱️ Temporizador activo: la música se apaga en "+sleepFmt(left)+" (a las "+hh+"). Toca «Apagado» para cancelarlo.";
+ }else{
+  if(sum)sum.textContent="⏰ Horario / ⏱️ Temporizador de apagado";
+  if(el&&!el.dataset.done)el.textContent="Temporizador apagado. Elige 30, 60, 90 o 120 minutos y la música se detendrá sola.";
+ }
+}
+function sleepClear(msg){
+ sleepMin=0;sleepUntil=0;
+ if(sleepTimer){clearTimeout(sleepTimer);sleepTimer=null}
+ try{localStorage.removeItem("bibmus_sleep")}catch(e){}
+ var el=$("sleepMsg");
+ if(el){if(msg){el.textContent=msg;el.dataset.done="1"}else delete el.dataset.done}
+ sleepPaint();
+}
+function sleepExpire(){
+ if(!sleepUntil||Date.now()<sleepUntil)return;
+ sleepClear("⏱️ Temporizador cumplido: música apagada.");
+ schedStopAll(true);
+ $("now").textContent="⏱️ Apagado por temporizador";
+ schedStatus("⏱️ Música apagada por el temporizador.");
+}
+function sleepTick(){
+ if(sleepUntil&&Date.now()>=sleepUntil){sleepExpire();return}
+ sleepPaint();
+}
+function sleepSet(min){
+ min=Number(min)||0;
+ if(!min){sleepClear();return}
+ sleepMin=min;sleepUntil=Date.now()+min*60*1000;
+ try{localStorage.setItem("bibmus_sleep",JSON.stringify({min:min,until:sleepUntil}))}catch(e){}
+ var el=$("sleepMsg");if(el)delete el.dataset.done;
+ if(sleepTimer)clearTimeout(sleepTimer);
+ sleepTimer=setTimeout(sleepExpire,min*60*1000+250);
+ sleepPaint();
+}
+document.querySelectorAll("#sleepBtns .chip").forEach(function(c){
+ c.onclick=function(){sleepSet(c.getAttribute("data-sleep"))};
+});
+if(sleepUntil)sleepTimer=setTimeout(sleepExpire,Math.max(250,sleepUntil-Date.now()+250));
+document.addEventListener("visibilitychange",function(){if(!document.hidden)sleepTick()});
+sleepPaint();
+setInterval(sleepTick,1000);
+
 /* Reproducción con teléfono bloqueado: Media Session le dice a Android
    que esto es música en curso, muestra controles en pantalla de bloqueo
    y ayuda a que Chrome no suspenda el audio al bloquear/cambiar de app.
@@ -999,7 +1078,7 @@ window.playFromList=function(i){queue=visibleSongs();qIndex=i;playCurrent()};
    APIs oficiales (estado del reproductor) + temporizador de respaldo
    según la duración reportada. playSeq invalida temporizadores y
    eventos de la canción anterior para no saltar dos veces. */
-var playSeq=0,advanceTimer=null,watchTimer=null,ytPlayer=null,spController=null;
+var playSeq=0,advancedSeq=-1,advanceTimer=null,watchTimer=null,ytPlayer=null,spController=null;
 var ytApiReady=false,ytApiWaiters=[],spApi=null,spApiWaiters=[];
 function clearAdvance(){
  if(advanceTimer){clearTimeout(advanceTimer);advanceTimer=null}
@@ -1007,6 +1086,7 @@ function clearAdvance(){
 }
 function advanceFromEnd(seq){
  if(seq!==undefined&&seq!==playSeq)return;
+ if(advancedSeq===playSeq)return;advancedSeq=playSeq;
  clearAdvance();
  if(!queue.length)return;
  if(repeat){playCurrent();return}
@@ -1153,7 +1233,9 @@ async function playCurrent(){
   catch(e){if(seq===playSeq){$("now").textContent="❌ No se pudo abrir: "+e.message;wantPlay=false;updateMediaSession()}return}
   if(seq!==playSeq)return;
   audio.classList.remove("hide");idleAudio.classList.add("hide");
-  setDeckVol(audio,1);
+  audio.dataset.seq=String(seq);audio.muted=false;audio.volume=1;
+  if(audioCtx&&audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
+  setDeckVol(audio,1);setDeckVol(idleAudio,1);
   if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(audio);
   if(dj.trim){audio.dataset.trimSeq="";try{audio.currentTime=5}catch(e){}}
   var tries=0;
@@ -1193,6 +1275,7 @@ $("repeatBtn").onclick=function(){repeat=!repeat;this.style.background=repeat?"#
 [$("audio"),$("audio2")].forEach(function(el){
 el.addEventListener("ended",function(){
  if(el!==activeAudio||crossfading)return;
+ if(el.dataset.seq&&el.dataset.seq!==String(playSeq))return;
  if(currentSong&&currentSong.tipo==="audio")advanceFromEnd(playSeq);
 });
 el.addEventListener("error",function(){
@@ -1206,6 +1289,12 @@ el.addEventListener("error",function(){
 });
 el.addEventListener("playing",function(){if(el===activeAudio)window._audioErrs=0});
 });
+setInterval(function(){
+ if(!wantPlay||!currentSong||currentSong.tipo!=="audio")return;
+ var a=activeAudio;
+ if(audioCtx&&audioCtx.state==="suspended"&&!a.paused)audioCtx.resume().catch(function(){});
+ if(!crossfading&&a.ended&&advancedSeq!==playSeq)advanceFromEnd(playSeq);
+},1000);
 function safeName(name){return name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"-").slice(-80)}
 function mimeFor(file){
  var ext=(file.name.split(".").pop()||"").toLowerCase();
@@ -1840,7 +1929,10 @@ function makePattern(gridId,statusId,onDone){
   var r=grid.getBoundingClientRect();
   var x=(e.clientX-r.left)/r.width*100,y=(e.clientY-r.top)/r.height*100;
   pointer={x:Math.max(0,Math.min(100,x)),y:Math.max(0,Math.min(100,y))};
-  var best=-1,bestD=17;
+  /* Zona muerta amplia entre puntos: solo se une un punto al pasar
+     cerca de su centro (radio 10 de 33.3 entre centros), para que
+     el trazo no agarre puntos vecinos por accidente. */
+  var best=-1,bestD=10;
   for(var i=0;i<9;i++){var c=center(i),dist=Math.hypot(x-c.x,y-c.y);if(dist<bestD){bestD=dist;best=i}}
   if(best>=0)add(best);else render();
  }
