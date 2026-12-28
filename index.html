@@ -72,6 +72,18 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
 #appLockInput{text-align:center;font-size:22px;letter-spacing:4px}
 #appLockCard label.small{display:block;margin-top:8px;font-weight:800;color:#d8c9ff}
 #appLockCard button:disabled{opacity:.45}
+.patternWrap{width:min(300px,86vw);margin:12px auto;text-align:center}
+.patternGrid{position:relative;width:100%;aspect-ratio:1;background:#0007;border:1px solid #ffffff2a;border-radius:24px;touch-action:none;user-select:none;-webkit-user-select:none;overflow:hidden}
+.patternGrid svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.patternGrid polyline{fill:none;stroke:#00e5ff;stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 0 5px #00e5ff)}
+.patternGrid.bad polyline{stroke:#ff5252;filter:drop-shadow(0 0 5px #ff5252)}
+.patternGrid.good polyline{stroke:#69f0ae;filter:drop-shadow(0 0 5px #69f0ae)}
+.patternDot{position:absolute;width:54px;height:54px;margin:-27px 0 0 -27px;border-radius:50%;display:grid;place-items:center;pointer-events:none}
+.patternDot:before{content:"";width:18px;height:18px;border-radius:50%;background:#d8c9ff;border:3px solid #7b2fff;box-shadow:0 0 0 7px #ffffff14;transition:.12s}
+.patternDot.on:before{width:24px;height:24px;background:#00e5ff;border-color:#fff;box-shadow:0 0 18px #00e5ff}
+.patternGrid.bad .patternDot.on:before{background:#ff5252;box-shadow:0 0 18px #ff5252}
+.patternGrid.good .patternDot.on:before{background:#69f0ae;box-shadow:0 0 18px #69f0ae}
+.patternStatus{min-height:20px;margin:8px 0 4px}
 </style>
 </head>
 <body>
@@ -160,12 +172,17 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
    <option value="none">Sin bloqueo</option>
    <option value="pin">🔢 PIN con teclado numérico</option>
    <option value="password">🔑 Contraseña</option>
+   <option value="pattern">〰️ Patrón de líneas (3×3)</option>
    <option value="fingerprint">👆 Huella digital / rostro del teléfono</option>
   </select>
   <div id="appLockSecretBox" class="hide">
    <label class="small" id="appLockSecretLabel" for="appLockSecret">Nuevo PIN (4 a 8 números)</label>
    <input id="appLockSecret" type="password" autocomplete="new-password" placeholder="Escríbelo aquí">
    <input id="appLockSecret2" type="password" autocomplete="new-password" placeholder="Repítelo para confirmar">
+  </div>
+  <div id="appLockPatternBox" class="hide">
+   <p class="small">Dibuja tu patrón uniendo los puntos, como en el teléfono. Mínimo <b>4 puntos</b>. Después repítelo igual para confirmar y toca <b>Guardar bloqueo</b>.</p>
+   <div class="patternWrap"><div class="patternGrid" id="appLockPatternGrid" aria-label="Dibujar patrón nuevo"></div><p class="small patternStatus" id="appLockPatternStatus">Dibuja tu patrón nuevo.</p><button class="mini" id="appLockPatternClear" type="button">↩️ Borrar patrón</button></div>
   </div>
   <div id="appLockFingerBox" class="hide">
    <p class="small">Al tocar <b>Guardar bloqueo</b>, el teléfono te pedirá registrar tu huella o rostro, igual que al desbloquear el teléfono. Requiere la página publicada por HTTPS y un teléfono compatible.</p>
@@ -177,6 +194,7 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   <div id="appLockCurrentBox" class="hide">
    <label class="small" for="appLockCurrent">Para cambiar o quitar el bloqueo, confirma el actual</label>
    <input id="appLockCurrent" type="password" autocomplete="current-password" placeholder="Tu desbloqueo actual">
+   <div class="patternWrap hide" id="appLockCurrentPatternWrap"><div class="patternGrid" id="appLockCurrentPatternGrid" aria-label="Dibujar patrón actual"></div><p class="small patternStatus" id="appLockCurrentPatternStatus">Dibuja tu patrón actual.</p><button class="mini" id="appLockCurrentPatternClear" type="button">↩️ Borrar patrón</button></div>
    <p class="small" id="appLockCurrentHint"></p>
   </div>
   <label class="small" for="appLockTimeout">Bloquear al salir de la app</label>
@@ -191,7 +209,7 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
    <button class="btn" id="appLockNow" type="button">🔒 Bloquear ahora</button>
   </div>
   <p id="appLockMsg" class="small"></p>
-  <p class="small">El PIN o contraseña se guarda solo en este teléfono, cifrado con huella digital matemática (hash); nunca se envía a la nube. No lo olvides: sin él no se puede entrar, y borrar los datos del sitio también borra tu sesión.</p>
+  <p class="small">El PIN, contraseña o patrón se guarda solo en este teléfono, cifrado con huella digital matemática (hash); nunca se envía a la nube. No lo olvides: sin él no se puede entrar, y borrar los datos del sitio también borra tu sesión.</p>
  </div>
 </section>
 </div>
@@ -233,6 +251,7 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   <h2>Biblioteca Musical bloqueada</h2>
   <p class="small" id="appLockScreenHint">Escribe tu PIN para entrar.</p>
   <button class="btn hide" id="appLockFingerBtn" type="button" style="width:100%;margin-bottom:8px">👆 Desbloquear con huella</button>
+  <div class="patternWrap hide" id="appLockScreenPatternWrap"><div class="patternGrid" id="appLockScreenPatternGrid" aria-label="Dibujar patrón para desbloquear"></div></div>
   <input id="appLockInput" type="password" autocomplete="off" placeholder="••••">
   <button class="btn" id="appLockUnlockBtn" type="button" style="width:100%">Desbloquear</button>
   <p id="appLockScreenMsg" class="small"></p>
@@ -1722,7 +1741,8 @@ async function loadAll(){await refreshIfNeeded();paintUser();await loadFolders()
 </script>
 
 <script>
-/* Bloqueo de la app en este teléfono: PIN, contraseña o huella/rostro
+/* Bloqueo de la app en este teléfono: PIN, contraseña, patrón de
+   líneas 3×3 o huella/rostro
    del teléfono (WebAuthn). Es una barrera local de la app; el PIN o
    contraseña se guarda solo como hash con sal en este teléfono. */
 (function(){
@@ -1780,10 +1800,120 @@ function fingerError(e){
  if(e&&(e.name==="NotAllowedError"||e.name==="AbortError"))return "Se canceló o no se reconoció la huella. Inténtalo otra vez o usa tu PIN de respaldo.";
  return (e&&e.message)||"No se pudo usar la huella.";
 }
+
+/* Patrón de líneas 3×3, como el desbloqueo del teléfono: se dibuja
+   uniendo puntos con el dedo o el mouse y las líneas quedan visibles. */
+function makePattern(gridId,statusId,onDone){
+ var grid=$l(gridId),status=statusId?$l(statusId):null;
+ var pos=[16.667,50,83.333],seq=[],drawing=false,pointer=null;
+ grid.innerHTML='<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><polyline points=""></polyline></svg>';
+ var line=grid.querySelector("polyline"),dots=[];
+ for(var i=0;i<9;i++){
+  var d=document.createElement("div");d.className="patternDot";
+  d.style.left=pos[i%3]+"%";d.style.top=pos[Math.floor(i/3)]+"%";
+  grid.appendChild(d);dots.push(d);
+ }
+ function center(i){return{x:pos[i%3],y:pos[Math.floor(i/3)]}}
+ function render(){
+  var pts=seq.map(function(i){var c=center(i);return c.x+","+c.y});
+  if(drawing&&pointer&&seq.length)pts.push(pointer.x+","+pointer.y);
+  line.setAttribute("points",pts.join(" "));
+  dots.forEach(function(d,i){d.classList.toggle("on",seq.indexOf(i)>=0)});
+ }
+ function clear(text){
+  seq=[];drawing=false;pointer=null;
+  grid.classList.remove("bad","good");render();
+  if(status&&text)status.textContent=text;
+ }
+ function add(i){
+  if(seq.indexOf(i)>=0)return;
+  if(seq.length){
+   var last=seq[seq.length-1],x1=last%3,y1=Math.floor(last/3),x2=i%3,y2=Math.floor(i/3);
+   if(Math.abs(x2-x1)%2===0&&Math.abs(y2-y1)%2===0&&(Math.abs(x2-x1)===2||Math.abs(y2-y1)===2)){
+    var mid=((y1+y2)/2)*3+(x1+x2)/2;
+    if(seq.indexOf(mid)<0)seq.push(mid);
+   }
+  }
+  seq.push(i);render();
+ }
+ function hit(e){
+  var r=grid.getBoundingClientRect();
+  var x=(e.clientX-r.left)/r.width*100,y=(e.clientY-r.top)/r.height*100;
+  pointer={x:Math.max(0,Math.min(100,x)),y:Math.max(0,Math.min(100,y))};
+  var best=-1,bestD=17;
+  for(var i=0;i<9;i++){var c=center(i),dist=Math.hypot(x-c.x,y-c.y);if(dist<bestD){bestD=dist;best=i}}
+  if(best>=0)add(best);else render();
+ }
+ grid.addEventListener("pointerdown",function(e){
+  e.preventDefault();clear();drawing=true;
+  try{grid.setPointerCapture(e.pointerId)}catch(err){}
+  hit(e);
+ });
+ grid.addEventListener("pointermove",function(e){if(drawing){e.preventDefault();hit(e)}});
+ function finish(e){
+  if(!drawing)return;e.preventDefault();drawing=false;pointer=null;render();
+  if(seq.length&&onDone)onDone(seq.slice());
+ }
+ grid.addEventListener("pointerup",finish);
+ grid.addEventListener("pointercancel",finish);
+ render();
+ return{
+  clear:clear,
+  get:function(){return seq.slice()},
+  setState:function(state){grid.classList.remove("bad","good");if(state)grid.classList.add(state)},
+  setStatus:function(text){if(status)status.textContent=text}
+ };
+}
+var setupPatternFirst=null,setupPatternConfirmed=null,currentPatternSeq=[];
+var setupPattern=makePattern("appLockPatternGrid","appLockPatternStatus",function(seq){
+ if(seq.length<4){
+  setupPattern.setState("bad");
+  setupPattern.setStatus("⚠️ Une mínimo 4 puntos. Inténtalo otra vez.");
+  setTimeout(function(){setupPattern.clear("Dibuja tu patrón nuevo.")},700);return;
+ }
+ if(!setupPatternFirst){
+  setupPatternFirst=seq;setupPatternConfirmed=null;setupPattern.setState("good");
+  setupPattern.setStatus("✅ Patrón dibujado. Ahora repítelo igual para confirmar.");
+  setTimeout(function(){setupPattern.clear("Repite el mismo patrón para confirmar.")},650);
+ }else if(seq.join("-")===setupPatternFirst.join("-")){
+  setupPatternConfirmed=seq;setupPattern.setState("good");
+  setupPattern.setStatus("✅ Patrón confirmado. Toca Guardar bloqueo.");
+ }else{
+  setupPattern.setState("bad");
+  setupPattern.setStatus("⚠️ No es el mismo patrón. Repítelo igual o borra para empezar de nuevo.");
+  setTimeout(function(){setupPattern.clear("Repite el mismo patrón para confirmar.")},750);
+ }
+});
+$l("appLockPatternClear").addEventListener("click",function(){
+ setupPatternFirst=null;setupPatternConfirmed=null;
+ setupPattern.clear("Dibuja tu patrón nuevo.");
+});
+var currentPattern=makePattern("appLockCurrentPatternGrid","appLockCurrentPatternStatus",function(seq){
+ currentPatternSeq=seq;
+ if(seq.length<4){
+  currentPattern.setState("bad");
+  currentPattern.setStatus("⚠️ Une mínimo 4 puntos.");
+  setTimeout(function(){currentPatternSeq=[];currentPattern.clear("Dibuja tu patrón actual.")},700);
+ }else{
+  currentPattern.setState("good");
+  currentPattern.setStatus("✅ Patrón actual dibujado.");
+ }
+});
+$l("appLockCurrentPatternClear").addEventListener("click",function(){
+ currentPatternSeq=[];currentPattern.clear("Dibuja tu patrón actual.");
+});
+var screenPattern=makePattern("appLockScreenPatternGrid",null,function(seq){attemptPatternUnlock(seq)});
 function paintType(){
  var t=$l("appLockType").value;
  $l("appLockSecretBox").classList.toggle("hide",t!=="pin"&&t!=="password");
+ $l("appLockPatternBox").classList.toggle("hide",t!=="pattern");
  $l("appLockFingerBox").classList.toggle("hide",t!=="fingerprint");
+ if(t==="pattern"&&!setupPatternFirst&&!setupPatternConfirmed){
+  var oldP=cfg();
+  setupPattern.setStatus(oldP&&oldP.type==="pattern"
+   ?"Ya tienes un patrón guardado. Déjalo sin dibujar para conservarlo, o dibuja uno nuevo dos veces para cambiarlo."
+   :"Dibuja tu patrón nuevo.");
+ }
  if(t==="pin"){
   $l("appLockSecretLabel").textContent="Nuevo PIN (4 a 8 números)";
   $l("appLockSecret").inputMode="numeric";$l("appLockSecret").maxLength=8;
@@ -1805,9 +1935,13 @@ function paintSettings(){
  $l("appLockCurrentBox").classList.toggle("hide",!c);
  $l("appLockNow").disabled=!c;
  if(c){
+  $l("appLockCurrent").classList.toggle("hide",c.type==="pattern");
+  $l("appLockCurrentPatternWrap").classList.toggle("hide",c.type!=="pattern");
   $l("appLockCurrent").inputMode=(c.type==="pin"||c.type==="fingerprint")?"numeric":"text";
   $l("appLockCurrentHint").textContent=c.type==="fingerprint"
    ?"Deja este campo vacío para confirmar con tu huella, o escribe tu PIN de respaldo."
+   :c.type==="pattern"
+   ?"Dibuja tu patrón actual para poder cambiarlo o quitarlo."
    :"Escribe tu "+(c.type==="pin"?"PIN":"contraseña")+" actual para poder cambiarlo o quitarlo.";
  }
  paintType();
@@ -1818,6 +1952,10 @@ async function verifyCurrent(c){
  if(c.type==="pin"||c.type==="password"){
   if(await checkHash(cur,c.salt,c.hash))return true;
   throw new Error("El desbloqueo actual no es correcto.");
+ }
+ if(c.type==="pattern"){
+  if(currentPatternSeq.length>=4&&await checkHash("pattern:"+currentPatternSeq.join("-"),c.salt,c.hash))return true;
+  throw new Error("El patrón actual no es correcto.");
  }
  if(c.type==="fingerprint"){
   if(cur){
@@ -1849,6 +1987,18 @@ $l("appLockSave").addEventListener("click",async function(){
     saveCfg({type:type,timeout:timeout,salt:h.salt,hash:h.hash});
    }
    msg("✅ Bloqueo guardado. Al abrir la app pedirá tu "+(type==="pin"?"PIN":"contraseña")+".",true);
+  }else if(type==="pattern"){
+   if(setupPatternConfirmed){
+    var ph=await makeHash("pattern:"+setupPatternConfirmed.join("-"));
+    saveCfg({type:"pattern",timeout:timeout,salt:ph.salt,hash:ph.hash});
+   }else if(setupPatternFirst){
+    throw new Error("Repite el patrón igual para confirmar antes de guardar.");
+   }else if(old&&old.type==="pattern"){
+    saveCfg({type:"pattern",timeout:timeout,salt:old.salt,hash:old.hash});
+   }else{
+    throw new Error("Dibuja tu patrón dos veces: primero el nuevo y luego repítelo igual.");
+   }
+   msg("✅ Bloqueo guardado. Al abrir la app pedirá tu patrón de líneas.",true);
   }else if(type==="fingerprint"){
    var backup=$l("appLockBackup").value,backup2=$l("appLockBackup2").value;
    var keepOld=old&&old.type==="fingerprint"&&old.credId;
@@ -1867,6 +2017,9 @@ $l("appLockSave").addEventListener("click",async function(){
    msg("✅ Bloqueo con huella guardado. Al abrir la app pedirá tu huella o rostro, con PIN de respaldo.",true);
   }
   ["appLockSecret","appLockSecret2","appLockBackup","appLockBackup2","appLockCurrent"].forEach(function(id){$l(id).value=""});
+  setupPatternFirst=null;setupPatternConfirmed=null;currentPatternSeq=[];
+  setupPattern.clear("Dibuja tu patrón nuevo.");
+  currentPattern.clear("Dibuja tu patrón actual.");
   paintSettings();
  }catch(e){msg("⚠️ "+e.message)}
  btn.disabled=false;
@@ -1880,13 +2033,15 @@ function failed(){
  setTries(t);return "No es correcto. Te quedan "+(5-t.n)+" intentos.";
 }
 function unlocked(){
- setTries({});$l("appLockInput").value="";smsg("",true);
+ setTries({});$l("appLockInput").value="";screenPattern.clear();smsg("",true);
  $l("appLockScreen").classList.add("hide");
 }
 function lockNow(){
  var c=cfg();if(!c)return;
  var input=$l("appLockInput"),fingerBtn=$l("appLockFingerBtn"),unlockBtn=$l("appLockUnlockBtn");
  fingerBtn.classList.toggle("hide",c.type!=="fingerprint");
+ $l("appLockScreenPatternWrap").classList.toggle("hide",c.type!=="pattern");
+ screenPattern.clear();
  if(c.type==="pin"){
   $l("appLockScreenHint").textContent="Escribe tu PIN con el teclado para entrar.";
   input.classList.remove("hide");unlockBtn.classList.remove("hide");
@@ -1895,6 +2050,9 @@ function lockNow(){
   $l("appLockScreenHint").textContent="Escribe tu contraseña para entrar.";
   input.classList.remove("hide");unlockBtn.classList.remove("hide");
   input.inputMode="text";input.removeAttribute("maxlength");input.placeholder="Contraseña";
+ }else if(c.type==="pattern"){
+  $l("appLockScreenHint").textContent="Dibuja tu patrón de líneas uniendo los puntos para entrar.";
+  input.classList.add("hide");unlockBtn.classList.add("hide");
  }else if(c.type==="fingerprint"){
   $l("appLockScreenHint").textContent="Toca el botón y confirma con tu huella o rostro, igual que al desbloquear el teléfono. También puedes usar tu PIN de respaldo.";
   input.classList.remove("hide");unlockBtn.classList.remove("hide");
@@ -1902,7 +2060,24 @@ function lockNow(){
  }
  input.value="";smsg("",true);
  $l("appLockScreen").classList.remove("hide");
- setTimeout(function(){if(c.type!=="fingerprint")input.focus()},150);
+ setTimeout(function(){if(c.type!=="fingerprint"&&c.type!=="pattern")input.focus()},150);
+}
+async function attemptPatternUnlock(seq){
+ var c=cfg();if(!c||c.type!=="pattern")return;
+ var w=waitLeft();
+ if(w>0){screenPattern.setState("bad");smsg("Espera "+w+" segundos para volver a intentarlo.");setTimeout(function(){screenPattern.clear()},700);return}
+ if(seq.length<4){
+  screenPattern.setState("bad");smsg("⚠️ Une mínimo 4 puntos.");
+  setTimeout(function(){screenPattern.clear()},700);return;
+ }
+ var ok=await checkHash("pattern:"+seq.join("-"),c.salt,c.hash);
+ if(ok){
+  screenPattern.setState("good");smsg("✅ Patrón correcto.",true);
+  setTimeout(unlocked,220);
+ }else{
+  screenPattern.setState("bad");smsg("⚠️ "+failed());
+  setTimeout(function(){screenPattern.clear()},750);
+ }
 }
 async function tryUnlock(){
  var c=cfg();if(!c){unlocked();return}
