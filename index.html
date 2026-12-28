@@ -54,14 +54,16 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
 #adminModal{position:fixed;inset:0;z-index:110;background:#000c;display:grid;place-items:center;padding:14px}
 #adminModal .card{width:min(680px,100%);max-height:92vh;overflow:auto;background:#1b0040}
 .keyRow{background:#0006;border-radius:14px;padding:12px;margin:10px 0}.keyRow .row button{flex:0 1 auto}
-#djSettings{margin-top:8px;background:#0006;border:1px solid #ffffff2a;border-radius:14px;padding:8px 12px}
-#djSettings summary{cursor:pointer;font-weight:800;color:#d8c9ff}
-#djSettings .djBody{max-height:42vh;overflow:auto;padding-top:6px}
-#djSettings h4{margin:10px 0 4px;color:#00e5ff}
+#djSettings,#schedSettings{margin-top:8px;background:#0006;border:1px solid #ffffff2a;border-radius:14px;padding:8px 12px}
+#djSettings summary,#schedSettings summary{cursor:pointer;font-weight:800;color:#d8c9ff}
+#djSettings .djBody,#schedSettings .djBody{max-height:42vh;overflow:auto;padding-top:6px}
+#djSettings h4,#schedSettings h4{margin:10px 0 4px;color:#00e5ff}
 #djSettings label.slider{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:700;margin:8px 0}
 #djSettings label.slider span{flex:0 0 118px}
 #djSettings label.slider output{flex:0 0 52px;text-align:right;color:#ffea00;font-weight:800}
 #djSettings input[type=range]{flex:1;padding:0;margin:0;accent-color:#ff2fb3}
+#schedSettings label.small{display:block;margin-top:8px;font-weight:800;color:#d8c9ff}
+#schedSettings input[type=time]{color-scheme:dark}
 #newKey{font-size:24px;font-weight:900;letter-spacing:2px;word-break:break-all;background:#0007;border:2px dashed #69f0ae;border-radius:14px;padding:14px}
 </style>
 </head>
@@ -192,6 +194,30 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
    <label class="slider"><span>MEDIOS (MID)</span><input type="range" id="djMid" min="-12" max="12" step="1"><output id="djMidVal"></output></label>
    <label class="slider"><span>AGUDOS (TREBLE)</span><input type="range" id="djTreble" min="-12" max="12" step="1"><output id="djTrebleVal"></output></label>
    <label class="slider"><span>CROSSFADE</span><input type="range" id="djXsec" min="0" max="12" step="1"><output id="djXsecVal"></output></label>
+  </div>
+ </details>
+ <details id="schedSettings">
+  <summary>⏰ Horario encender / apagar</summary>
+  <div class="djBody">
+   <label class="check"><input type="checkbox" id="schedOn"> Activar horario tipo alarma</label>
+   <div class="row">
+    <div><label class="small" for="schedStart">▶️ Encender a las</label><input type="time" id="schedStart"></div>
+    <div><label class="small" for="schedEnd">⏹️ Apagar a las</label><input type="time" id="schedEnd"></div>
+   </div>
+   <label class="small" for="schedSource">🎵 ¿Qué reproducir al encender?</label>
+   <select id="schedSource"></select>
+   <label class="small" for="schedDays">📅 Repetir</label>
+   <select id="schedDays">
+    <option value="diario">Todos los días</option>
+    <option value="lunvie">Lunes a viernes</option>
+    <option value="finde">Sábado y domingo</option>
+   </select>
+   <div class="row">
+    <button class="btn" id="schedTest" type="button">▶️ Probar ahora</button>
+    <button class="btn" id="schedStop" type="button">⏹️ Apagar ahora</button>
+   </div>
+   <p class="small" id="schedMsg"></p>
+   <p class="small">La app debe quedar abierta (puede estar con el teléfono bloqueado sonando). Si la cierras por completo, el horario no puede encenderla solo. Toca «Probar ahora» una vez para que Android permita el sonido automático.</p>
   </div>
  </details>
  <div class="controls">
@@ -330,6 +356,7 @@ function paintFolderControls(){
   head='<div class="card"><h3>📂 '+esc(f.nombre)+' <span class="badge">🌐 Carpeta compartida contigo</span></h3></div>';
  }
  $("folderHead").innerHTML=head;
+ if(typeof paintSchedSources==="function")paintSchedSources();
 }
 window.setFolder=function(id){currentFolder=id;paintFolderControls();paintSongs()};
 async function loadFolders(){
@@ -582,6 +609,176 @@ $("djXfade").onchange=function(){dj.xfade=this.checked;saveDj()};
 });
 $("djXsec").oninput=function(){dj.xsec=Number(this.value);paintDj();saveDj()};
 paintDj();
+
+/* ===== Horario encender/apagar tipo alarma (desplegable) =====
+   Con la app abierta revisa la hora cada 15 s: a la hora de
+   encender reproduce la carpeta/playlist elegida y a la hora de
+   apagar detiene todo. Si la hora de apagar es menor que la de
+   encender, se entiende que apaga al día siguiente (ej. 22:00 a
+   01:00). Ajustes guardados en este teléfono. */
+var sched={on:false,start:"07:00",end:"09:00",source:"toda",days:"diario"};
+try{Object.assign(sched,JSON.parse(localStorage.getItem("bibmus_schedule")||"{}"))}catch(e){}
+var schedFiredStart="",schedFiredEnd="",schedManualOff="",schedPlaying=false,schedLastTry=0;
+function saveSched(){try{localStorage.setItem("bibmus_schedule",JSON.stringify(sched))}catch(e){}}
+function schedDayOk(d){
+ var day=d.getDay();
+ if(sched.days==="lunvie")return day>=1&&day<=5;
+ if(sched.days==="finde")return day===0||day===6;
+ return true;
+}
+function schedAt(base,hhmm,addDays){
+ var p=String(hhmm||"").split(":"),d=new Date(base);
+ d.setDate(d.getDate()+(addDays||0));
+ d.setHours(Number(p[0])||0,Number(p[1])||0,0,0);
+ return d;
+}
+/* Ventana vigente; si no hay, la última que ya terminó (para
+   poder apagar) o la próxima. Revisa hoy y ayer, porque un
+   horario 22:00 a 01:00 sigue vigente después de medianoche. */
+function schedWindowAt(now){
+ var cands=[];
+ for(var back=0;back<=1;back++){
+  var start=schedAt(now,sched.start,-back);
+  if(!schedDayOk(start))continue;
+  var end=schedAt(start,sched.end,0);
+  if(end<=start)end.setDate(end.getDate()+1);
+  cands.push({start:start,end:end,inside:now>=start&&now<end,
+   key:start.getFullYear()+"-"+(start.getMonth()+1)+"-"+start.getDate()+" "+sched.start});
+ }
+ for(var i=0;i<cands.length;i++)if(cands[i].inside)return cands[i];
+ var past=cands.filter(function(c){return c.end<=now})
+  .sort(function(a,b){return b.end-a.end});
+ if(past.length)return past[0];
+ return cands.sort(function(a,b){return a.start-b.start})[0]||null;
+}
+function schedSourceName(){
+ if(sched.source==="toda")return "toda la biblioteca";
+ if(sched.source==="sin")return "sin carpeta";
+ var id=sched.source.slice(sched.source.indexOf(":")+1);
+ if(sched.source.indexOf("folder:")===0){var f=folderById(id);return f?("📂 "+f.nombre):"carpeta"}
+ var pl=null;playlists.forEach(function(x){if(x.id===id)pl=x});
+ return pl?("📃 "+pl.nombre):"playlist";
+}
+function paintSchedSources(){
+ var sel=$("schedSource");if(!sel)return;
+ var h='<option value="toda">🎧 Toda la biblioteca</option><option value="sin">📂 Sin carpeta</option>';
+ folders.forEach(function(f){h+='<option value="folder:'+f.id+'">📂 Carpeta: '+esc(f.nombre)+(f.compartida?" 🌐":" 🔒")+'</option>'});
+ playlists.forEach(function(pl){h+='<option value="playlist:'+pl.id+'">📃 Playlist: '+esc(pl.nombre)+(pl.compartida?" 🌐":" 🔒")+'</option>'});
+ sel.innerHTML=h;
+ sel.value=sched.source;
+ if(sel.value!==sched.source)sel.value="toda"; /* la fuente guardada se conserva hasta que cargue */
+}
+function paintSched(){
+ $("schedOn").checked=!!sched.on;
+ $("schedStart").value=sched.start;$("schedEnd").value=sched.end;
+ $("schedDays").value=sched.days;
+ paintSchedSources();schedStatus();
+}
+function schedStatus(extra){
+ var el=$("schedMsg");if(!el)return;
+ if(extra){el.textContent=extra;return}
+ if(!sched.on){el.textContent="Horario apagado. Actívalo y elige horas y carpeta o playlist.";return}
+ if(sched.start===sched.end){el.textContent="⚠️ La hora de encender y apagar no pueden ser la misma.";return}
+ var now=new Date(),w=schedWindowAt(now);
+ if(w&&w.inside){
+  el.textContent="⏰ Horario activo: "+schedSourceName()+" hasta las "+sched.end+".";
+  return;
+ }
+ for(var i=0;i<8;i++){
+  var start=schedAt(now,sched.start,i);
+  if(start>now&&schedDayOk(start)){
+   var dias=["domingo","lunes","martes","miércoles","jueves","viernes","sábado"];
+   el.textContent="⏰ Próximo encendido: "+(i===0?"hoy":i===1?"mañana":dias[start.getDay()])+
+    " a las "+sched.start+" · "+schedSourceName()+" · apaga "+sched.end+".";
+   return;
+  }
+ }
+ el.textContent="⏰ Horario activo.";
+}
+async function schedQueue(){
+ if(sched.source==="toda")return songs.slice();
+ if(sched.source==="sin")return songs.filter(function(s){return !s.carpeta_id});
+ var id=sched.source.slice(sched.source.indexOf(":")+1);
+ if(sched.source.indexOf("folder:")===0)
+  return songs.filter(function(s){return s.carpeta_id===id});
+ var items=await api("/rest/v1/playlist_canciones?select=cancion_id,posicion&playlist_id=eq."+id+"&order=posicion.asc,created_at.asc")||[];
+ var byId={};songs.forEach(function(s){byId[s.id]=s});
+ return items.map(function(it){return byId[it.cancion_id]}).filter(Boolean);
+}
+async function schedStart(manual){
+ if(!accessOk){schedStatus("⏰ Es hora, pero falta entrar con tu clave de acceso.");return false}
+ try{
+  if(!songs.length)await loadSongs();
+  var list=await schedQueue();
+  if(!list.length){
+   schedStatus("⏰ Es hora de encender, pero "+schedSourceName()+" está vacía o falta tu sesión.");
+   return false;
+  }
+  queue=list;
+  qIndex=shuffle?Math.floor(Math.random()*list.length):0;
+  schedPlaying=true;
+  playCurrent();
+  schedStatus("⏰ Encendido "+(manual?"de prueba":"por horario")+": "+schedSourceName()+
+   " ("+list.length+" canción/es)"+(sched.on?", apaga a las "+sched.end:"")+".");
+  return true;
+ }catch(e){
+  schedStatus("⏰ No se pudo encender: "+e.message);
+  return false;
+ }
+}
+function schedStopAll(manual){
+ schedPlaying=false;wantPlay=false;
+ playSeq++;clearAdvance();cancelCrossfade();
+ try{activeAudio.pause();idleAudio.pause()}catch(e){}
+ if(ytPlayer){try{ytPlayer.destroy()}catch(e){}ytPlayer=null}
+ if(spController){try{spController.destroy()}catch(e){}spController=null}
+ $("embed").innerHTML="";
+ $("now").textContent="⏰ Apagado por horario";
+ updateMediaSession();
+ schedStatus(manual?"⏹️ Apagado ahora. El horario sigue activo para la próxima vez.":
+  "⏰ Apagado a las "+sched.end+" por horario.");
+}
+function schedTick(){
+ if(!sched.on||sched.start===sched.end)return;
+ var now=new Date(),w=schedWindowAt(now);
+ if(!w)return;
+ if(w.inside){
+  if(schedFiredStart!==w.key&&schedManualOff!==w.key&&Date.now()-schedLastTry>45000){
+   schedLastTry=Date.now();
+   schedStart(false).then(function(ok){if(ok)schedFiredStart=w.key});
+  }
+  return;
+ }
+ /* Fuera de ventana: si acabamos de pasar la hora de apagar
+    (margen de 3 min por si el teléfono dormía), detener todo. */
+ var endKey=w.key+"|"+sched.end;
+ if(schedPlaying&&schedFiredEnd!==endKey&&now>=w.end&&now-w.end<3*60*1000){
+  schedFiredEnd=endKey;schedStopAll(false);
+ }
+}
+function schedRead(noTick){
+ sched.on=$("schedOn").checked;
+ sched.start=$("schedStart").value||"07:00";
+ sched.end=$("schedEnd").value||"09:00";
+ sched.source=$("schedSource").value||"toda";
+ sched.days=$("schedDays").value||"diario";
+ saveSched();schedStatus();
+ /* Si ya estamos dentro del horario al activarlo, encender ya. */
+ if(!noTick){schedLastTry=0;schedTick()}
+}
+["schedOn","schedStart","schedEnd","schedSource","schedDays"].forEach(function(id){
+ $(id).onchange=function(){schedRead()};
+});
+$("schedTest").onclick=function(){schedRead(true);schedStart(true)};
+$("schedStop").onclick=function(){
+ var w=schedWindowAt(new Date());
+ if(w&&w.inside)schedManualOff=w.key;
+ schedStopAll(true);
+};
+document.addEventListener("visibilitychange",function(){if(!document.hidden)schedTick()});
+paintSched();
+setInterval(schedTick,15000);
+setTimeout(schedTick,3000);
 
 /* Reproducción con teléfono bloqueado: Media Session le dice a Android
    que esto es música en curso, muestra controles en pantalla de bloqueo
@@ -1223,6 +1420,7 @@ async function loadPlaylists(){
   (isMine(p)?'<button class="mini" onclick="togglePlaylistShare(\''+p.id+'\')">'+(p.compartida?"🔒 Dejar de compartir":"🌐 Compartir")+'</button>':"")+
   '<button class="mini" onclick="openPlaylist(\''+p.id+'\',this.dataset.n)" data-n="'+esc(p.nombre)+'">Abrir</button></div>';
  }).join(""):'<p class="small">Todavía no hay playlists.</p>';
+ if(typeof paintSchedSources==="function")paintSchedSources();
 }
 $("plBtn").onclick=async function(){
  await refreshIfNeeded();
