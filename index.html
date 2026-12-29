@@ -156,7 +156,17 @@ label.check input{width:24px;height:24px;margin:0;flex:0 0 auto}
   <p id="plMsg" class="small"></p>
   <div id="plList"></div>
  </div>
- <div class="card"><h2 id="plTitle">Elige una playlist</h2><div id="plSongs"></div></div>
+ <div class="card"><h2 id="plTitle">Elige una playlist</h2>
+  <div id="plControls" class="hide">
+   <button class="btn" id="plPlayBtn" type="button" style="width:100%;font-size:19px">▶️ Reproducir playlist</button>
+   <div class="row" style="margin-top:8px">
+    <button class="btn" id="plOfflineBtn" type="button">📥 Guardar sin conexión</button>
+    <button class="btn hide" id="plOfflineRemoveBtn" type="button" style="background:#ffffff22">🗑️ Quitar sin conexión</button>
+   </div>
+   <p id="plOfflineMsg" class="small"></p>
+   <p class="small">▶️ <b>Reproducir playlist</b> toca todas las canciones en orden y al terminar vuelve a empezar, también con el teléfono bloqueado. El bloqueo por patrón, contraseña o huella <b>no pausa</b> la música. 📥 <b>Guardar sin conexión</b> descarga las canciones de archivo a este teléfono para escucharlas sin internet, como Spotify. YouTube y Spotify sí necesitan internet y pueden detenerse con el teléfono bloqueado; la reproducción continua bloqueada es para canciones de archivo.</p>
+  </div>
+  <div id="plSongs"></div></div>
 </section>
 
 <section id="tab-acc" class="hide">
@@ -342,7 +352,7 @@ var SB_URL="https://wgxsyxxtwdiykrrtoenz.supabase.co";
 var SB_KEY="sb_publishable_d8EBXvmMcT9xc7vizlsODQ_cUTgDdLr";
 var BUCKET="musica";
 var $=function(id){return document.getElementById(id)};
-var session=null,accessOk=false,lastNewKey="",songs=[],folders=[],currentFolder="todas",playlists=[],queue=[],qIndex=-1,filter="todo",shuffle=false,repeat=false,currentPl=null,currentSong=null,wantPlay=false;
+var session=null,accessOk=false,lastNewKey="",songs=[],folders=[],currentFolder="todas",playlists=[],queue=[],qIndex=-1,filter="todo",shuffle=false,repeat=false,currentPl=null,currentPlName="",currentSong=null,wantPlay=false,continuousPlaylist=false,explicitPauseAt=0,userControlAt=0;
 try{session=JSON.parse(localStorage.getItem("bibmus_session")||"null")}catch(e){}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]})}
 function headers(json){var h={"apikey":SB_KEY,"Authorization":"Bearer "+(session?session.access_token:SB_KEY)};if(json)h["Content-Type"]="application/json";return h}
@@ -358,8 +368,13 @@ async function api(path,opts){
 async function refreshIfNeeded(){
  if(!session)return;
  if(session.expires_at&&Date.now()/1000<session.expires_at-60)return;
+ if(!navigator.onLine)return; /* sin conexión se conserva la sesión para escuchar lo guardado */
  try{saveSession(await api("/auth/v1/token?grant_type=refresh_token",{method:"POST",body:JSON.stringify({refresh_token:session.refresh_token})}))}
- catch(e){saveSession(null)}
+ catch(e){
+  /* Solo se cierra si el servidor rechaza el token; un corte de red
+     no debe sacar al usuario ni impedir la música sin conexión. */
+  if(navigator.onLine&&/invalid|refresh token|token.*expired|not found|400|401/i.test(e.message||""))saveSession(null);
+ }
 }
 function paintUser(){
  var logged=!!(session&&session.user);
@@ -383,7 +398,7 @@ async function auth(kind){
 }
 $("loginBtn").onclick=function(){auth("login")};
 $("regBtn").onclick=function(){auth("reg")};
-$("outBtn").onclick=async function(){try{await api("/auth/v1/logout",{method:"POST"})}catch(e){}saveSession(null);loadAll()};
+$("outBtn").onclick=async function(){try{await api("/auth/v1/logout",{method:"POST"})}catch(e){}saveSession(null);await clearOfflineAll();loadAll()};
 /* Cambiar cuenta / Administrador: cierra la sesión actual (invitado)
    y quita la clave de acceso guardada en ESTE teléfono. NO borra
    música, carpetas ni playlists de la nube, ni el bloqueo de la app,
@@ -394,6 +409,7 @@ async function switchAccount(){
  saveSession(null);
  try{localStorage.removeItem("bibmus_access")}catch(e){}
  signedCache={};
+ await clearOfflineAll(); /* la música guardada sin conexión es de la cuenta anterior */
  $("accessKey").value="";$("pass").value="";$("adminPass").value="";
  setUnlocked(false,"Sesión cerrada. Entra como administrador con tu correo y contraseña, o escribe una clave de acceso.");
  msg("switchAccountMsg","✅ Sesión cerrada. Escribe tu correo de administrador en la ventana que se abrió.",true);
@@ -437,6 +453,170 @@ async function signedUrl(path){
  if(u.indexOf("http")!==0)u=SB_URL+"/storage/v1"+(u.charAt(0)==="/"?"":"/")+u;
  signedCache[path]={url:u,exp:Date.now()+3600*1000};
  return u;
+}
+
+/* ===== Escucha sin conexión (como Spotify) =====
+   Las canciones de archivo se guardan completas en Cache Storage de
+   ESTE teléfono, con una clave propia por canción. Al reproducir se
+   usa primero la copia local (blob): avanzar a la siguiente ya no
+   depende de pedir una URL firmada ni de que haya internet, que era
+   una causa de que bloqueado solo sonara una o dos canciones.
+   YouTube/Spotify no se pueden guardar: necesitan internet. */
+var OFFLINE_CACHE="biblioteca-musical-offline-v1";
+var offlineUrls={},offlineMeta={},offlinePlaylists={},offlineJob=0;
+try{offlineMeta=JSON.parse(localStorage.getItem("bibmus_offline_meta")||"{}")}catch(e){offlineMeta={}}
+try{offlinePlaylists=JSON.parse(localStorage.getItem("bibmus_offline_playlists")||"{}")}catch(e){offlinePlaylists={}}
+function saveOfflineMeta(){try{localStorage.setItem("bibmus_offline_meta",JSON.stringify(offlineMeta));localStorage.setItem("bibmus_offline_playlists",JSON.stringify(offlinePlaylists))}catch(e){}}
+function offlineSupported(){return !!("caches" in window&&(location.protocol==="https:"||location.hostname==="localhost"||location.hostname==="127.0.0.1"))}
+function offlineKey(id){return new URL("./__offline__/"+encodeURIComponent(id),location.href).href}
+function isOfflineSong(s){return !!(s&&s.tipo==="audio"&&offlineMeta[s.id])}
+async function offlineBlobUrl(s){
+ if(!s||s.tipo!=="audio"||!offlineSupported())return null;
+ if(offlineUrls[s.id])return offlineUrls[s.id];
+ try{
+  var cache=await caches.open(OFFLINE_CACHE);
+  var hit=await cache.match(offlineKey(s.id));
+  if(!hit){if(offlineMeta[s.id]){delete offlineMeta[s.id];saveOfflineMeta()}return null}
+  var blob=await hit.blob();
+  if(!blob||!blob.size)return null;
+  offlineUrls[s.id]=URL.createObjectURL(blob);
+  return offlineUrls[s.id];
+ }catch(e){return null}
+}
+async function cacheSongOffline(s){
+ if(!s||s.tipo!=="audio")return false;
+ if(!offlineSupported())throw new Error("La escucha sin conexión necesita la app publicada por HTTPS e instalada.");
+ var existing=await offlineBlobUrl(s);
+ if(existing)return true;
+ if(!navigator.onLine)throw new Error("No hay conexión para guardar «"+s.titulo+"».");
+ var url=s.storage_path?await signedUrl(s.storage_path):s.url;
+ var r=await fetch(url,{cache:"no-store"});
+ if(!r.ok)throw new Error("No se pudo guardar «"+s.titulo+"» (HTTP "+r.status+").");
+ var blob=await r.blob();
+ if(!blob.size)throw new Error("«"+s.titulo+"» llegó vacía y no se guardó.");
+ var cache=await caches.open(OFFLINE_CACHE);
+ await cache.put(offlineKey(s.id),new Response(blob,{
+  headers:{"Content-Type":blob.type||"audio/mpeg","Content-Length":String(blob.size)}
+ }));
+ offlineMeta[s.id]={titulo:s.titulo||"",bytes:blob.size,at:Date.now()};
+ saveOfflineMeta();
+ if(offlineUrls[s.id]){try{URL.revokeObjectURL(offlineUrls[s.id])}catch(e){}delete offlineUrls[s.id]}
+ await offlineBlobUrl(s);
+ return true;
+}
+async function removeSongOffline(id){
+ try{
+  if(offlineSupported()){var cache=await caches.open(OFFLINE_CACHE);await cache.delete(offlineKey(id))}
+ }catch(e){}
+ if(offlineUrls[id]){try{URL.revokeObjectURL(offlineUrls[id])}catch(e){}delete offlineUrls[id]}
+ delete offlineMeta[id];saveOfflineMeta();
+}
+async function clearOfflineAll(){
+ offlineJob++;
+ try{if(offlineSupported())await caches.delete(OFFLINE_CACHE)}catch(e){}
+ Object.keys(offlineUrls).forEach(function(id){try{URL.revokeObjectURL(offlineUrls[id])}catch(e){}});
+ offlineUrls={};offlineMeta={};offlinePlaylists={};saveOfflineMeta();
+ try{localStorage.removeItem("bibmus_library_meta")}catch(e){}
+}
+function offlineCounts(list){
+ var audio=(list||[]).filter(function(s){return s.tipo==="audio"});
+ var saved=audio.filter(isOfflineSong).length;
+ var links=(list||[]).length-audio.length;
+ var bytes=audio.reduce(function(n,s){return n+((offlineMeta[s.id]&&offlineMeta[s.id].bytes)||0)},0);
+ return{audio:audio.length,saved:saved,links:links,bytes:bytes};
+}
+function fmtBytes(n){
+ if(!n)return "0 MB";
+ if(n>=1024*1024*1024)return (n/1024/1024/1024).toFixed(2)+" GB";
+ return (n/1024/1024).toFixed(1)+" MB";
+}
+async function paintOfflineStatus(extra){
+ var el=$("plOfflineMsg");if(!el)return;
+ var list=window._plQueue||[],c=offlineCounts(list);
+ var removeBtn=$("plOfflineRemoveBtn");
+ if(removeBtn)removeBtn.classList.toggle("hide",!c.saved);
+ if(extra){el.textContent=extra;el.className="small ok";return}
+ if(!list.length){el.textContent="";return}
+ if(!offlineSupported()){
+  el.textContent="📥 Sin conexión: publica e instala la app por HTTPS para guardar canciones en este teléfono.";
+  el.className="small";return;
+ }
+ el.textContent="📥 Sin conexión: "+c.saved+" de "+c.audio+" canción(es) de archivo guardadas en este teléfono"+
+  (c.bytes?" ("+fmtBytes(c.bytes)+")":"")+
+  (c.links?". "+c.links+" link(s) de YouTube/Spotify necesitan internet.":".")+
+  (c.saved===c.audio&&c.audio?" Ya puedes escuchar esta playlist sin internet.":" Toca «Guardar sin conexión» antes de quedarte sin datos.");
+ el.className="small "+(c.saved===c.audio&&c.audio?"ok":"");
+}
+async function downloadPlaylistOffline(list,playlistId,name,quiet){
+ var audio=(list||[]).filter(function(s){return s.tipo==="audio"});
+ var links=(list||[]).length-audio.length;
+ if(!audio.length){
+  if(!quiet)paintOfflineStatus("📥 Esta playlist no tiene canciones de archivo para guardar. YouTube y Spotify necesitan internet.");
+  return{ok:0,total:0,links:links};
+ }
+ if(navigator.storage&&navigator.storage.persist){
+  try{await navigator.storage.persist()}catch(e){}
+ }
+ var job=++offlineJob,done=0,failed=0;
+ for(var i=0;i<audio.length;i++){
+  if(job!==offlineJob)break;
+  var s=audio[i];
+  if(!isOfflineSong(s)&&!quiet)paintOfflineStatus("📥 Guardando sin conexión: "+(i+1)+" de "+audio.length+" · «"+s.titulo+"»… No cierres la app.");
+  try{await cacheSongOffline(s);done++}
+  catch(e){failed++;if(!quiet&&!navigator.onLine)break}
+  if(!quiet)paintOfflineStatus("📥 Guardando sin conexión: "+done+" de "+audio.length+" canción(es) listas"+(failed?" · "+failed+" no se pudieron":"")+"…");
+ }
+ if(playlistId){
+  offlinePlaylists[playlistId]={nombre:name||"",songIds:(list||[]).map(function(s){return s.id}),at:Date.now()};
+  saveOfflineMeta();
+ }
+ saveLibraryMeta();
+ if(!quiet){
+  var c=offlineCounts(list);
+  paintOfflineStatus(failed
+   ?"📥 Se guardaron "+c.saved+" de "+c.audio+". Revisa tu conexión y toca otra vez «Guardar sin conexión» para completar las que faltan."
+   :"✅ Playlist guardada sin conexión: "+c.saved+" canción(es) en este teléfono ("+fmtBytes(c.bytes)+"). Ya suena sin internet."+(links?" Los links de YouTube/Spotify sí necesitan internet.":""));
+ }
+ return{ok:done,total:audio.length,failed:failed,links:links};
+}
+/* Guarda en segundo plano, empezando por la siguiente, para que el
+   avance bloqueado use copias locales. No retrasa el primer play. */
+function cacheQueueInBackground(list,startIndex){
+ if(!navigator.onLine||!offlineSupported()||!list||!list.length)return;
+ var ordered=[];
+ for(var k=1;k<=list.length;k++)ordered.push(list[(startIndex+k)%list.length]);
+ var job=++offlineJob;
+ (async function(){
+  for(var i=0;i<ordered.length;i++){
+   if(job!==offlineJob||!navigator.onLine)return;
+   var s=ordered[i];
+   if(s.tipo!=="audio"||isOfflineSong(s))continue;
+   try{await cacheSongOffline(s);paintOfflineStatus()}catch(e){}
+  }
+ })();
+}
+async function songSourceUrl(s,preferCacheDownload){
+ var local=await offlineBlobUrl(s);
+ if(local)return local;
+ if(preferCacheDownload&&navigator.onLine){
+  try{await cacheSongOffline(s);local=await offlineBlobUrl(s);if(local)return local}catch(e){}
+ }
+ return s.storage_path?await signedUrl(s.storage_path):s.url;
+}
+/* Metadatos locales: sin internet la app todavía sabe qué playlists
+   y canciones guardadas tiene, aunque Supabase no responda. */
+function saveLibraryMeta(){
+ try{
+  var meta={
+   songs:songs.map(function(s){return{id:s.id,titulo:s.titulo,artista:s.artista||"",tipo:s.tipo,url:s.url||"",storage_path:s.storage_path||"",owner:s.owner||"",carpeta_id:s.carpeta_id||null,compartida:!!s.compartida,created_at:s.created_at||""}}),
+   folders:folders,playlists:playlists,
+   playlistItems:(window._plItemsMeta||{}),at:Date.now()
+  };
+  localStorage.setItem("bibmus_library_meta",JSON.stringify(meta));
+ }catch(e){}
+}
+function loadLibraryMeta(){
+ try{return JSON.parse(localStorage.getItem("bibmus_library_meta")||"null")}catch(e){return null}
 }
 function ytId(url){var m=String(url).match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|embed\/|live\/)|youtu\.be\/)([A-Za-z0-9_-]{6,})/);return m?m[1]:null}
 function spEmbed(url){var m=String(url).match(/spotify\.com\/(?:intl-[a-z]+\/)?(track|album|playlist|episode|show)\/([A-Za-z0-9]+)/);return m?("https://open.spotify.com/embed/"+m[1]+"/"+m[2]+"?utm_source=generator&theme=0"):null}
@@ -503,7 +683,7 @@ function paintFolderControls(){
 window.setFolder=function(id){currentFolder=id;paintFolderControls();paintSongs()};
 async function loadFolders(){
  try{folders=await api("/rest/v1/carpetas?select=id,nombre,owner,compartida,created_at&order=nombre.asc")||[]}
- catch(e){folders=[]}
+ catch(e){var meta=loadLibraryMeta();folders=(meta&&meta.folders)||[]}
  if(currentFolder!=="todas"&&currentFolder!=="sin"&&!folderById(currentFolder))currentFolder="todas";
  paintFolderControls();
 }
@@ -566,7 +746,8 @@ window.deleteSong=async function(id){
    delete signedCache[s.storage_path];
   }
   await api("/rest/v1/canciones?id=eq."+id,{method:"DELETE",headers:{"Prefer":"return=minimal"}});
-  songs=songs.filter(function(x){return x.id!==id});
+  await removeSongOffline(id);
+  songs=songs.filter(function(x){return x.id!==id});saveLibraryMeta();
   var qi=queue.findIndex(function(x){return x.id===id});
   if(qi>=0){queue.splice(qi,1);if(qi<qIndex)qIndex--}
   if(currentSong&&currentSong.id===id){
@@ -584,10 +765,17 @@ async function loadSongs(){
  try{
   songs=await api("/rest/v1/canciones?select=id,titulo,artista,tipo,url,storage_path,owner,carpeta_id,compartida,created_at&order=created_at.desc&limit=1000")||[];
   songs.forEach(function(s){s._mine=isMine(s)});
-  paintSongs();enrichGenericTitles();
+  paintSongs();enrichGenericTitles();saveLibraryMeta();
  }catch(e){
-  $("count").textContent="Falta correr el SQL nuevo de carpetas y privacidad (ver README).";
-  $("list").innerHTML="";
+  var meta=loadLibraryMeta();
+  if(meta&&meta.songs&&meta.songs.length){
+   songs=meta.songs;songs.forEach(function(s){s._mine=isMine(s)});
+   paintSongs();
+   $("count").textContent="📴 Sin conexión: mostrando tu biblioteca guardada. Las canciones con 📥 suenan sin internet.";
+  }else{
+   $("count").textContent=navigator.onLine?"Falta correr el SQL nuevo de carpetas y privacidad (ver README).":"📴 Sin conexión y todavía no hay música guardada en este teléfono.";
+   $("list").innerHTML="";
+  }
  }
 }
 function visibleSongs(){
@@ -608,7 +796,7 @@ function paintSongs(){
  $("count").textContent=v.length+" canción(es) · 🔒 privadas solo tuyas · 🌐 compartidas";
  $("list").innerHTML=v.length?v.map(function(s,i){
   var f=s.carpeta_id?folderById(s.carpeta_id):null,shared=songShared(s);
-  var badge=shared?'<span class="badge">🌐 Compartida'+(f&&f.compartida&&!s.compartida?" por carpeta":"")+'</span>':'<span class="badge">🔒 Privada</span>';
+  var badge=(shared?'<span class="badge">🌐 Compartida'+(f&&f.compartida&&!s.compartida?" por carpeta":"")+'</span>':'<span class="badge">🔒 Privada</span>')+(isOfflineSong(s)?' <span class="badge">📥 Sin conexión</span>':'');
   var actions="";
   if(s._mine){
    actions='<div class="songActions"><button class="mini" onclick="toggleSongShare(\''+s.id+'\')">'+(s.compartida?"🔒 Dejar de compartir":"🌐 Compartir con otros usuarios")+'</button>'+
@@ -687,7 +875,7 @@ async function preloadNextTrack(seq){
  if(!s||s.tipo!=="audio"){preloadedNext=null;return}
  if(preloadedNext&&preloadedNext.index===nIdx&&idleAudio.src===preloadedNext.url&&idleAudio.readyState>=2)return;
  try{
-  var u=s.storage_path?await signedUrl(s.storage_path):s.url;
+  var u=await songSourceUrl(s,continuousPlaylist);
   if(seq!==playSeq||crossfading||nIdx!==plannedNextIndex())return;
   var el=idleAudio;
   preloadedNext={index:nIdx,url:u,path:s.storage_path||""};
@@ -695,7 +883,7 @@ async function preloadNextTrack(seq){
    prepareDeck(el);el.pause();el.volume=1;el.muted=false;el.src=u;el.load();
    el.addEventListener("loadedmetadata",function h(){
     el.removeEventListener("loadedmetadata",h);
-    if(preloadedNext&&preloadedNext.url===u&&dj.trim&&el.duration>20){try{el.currentTime=5}catch(e){}}
+    if(preloadedNext&&preloadedNext.url===u&&dj.trim&&!continuousPlaylist&&el.duration>20){try{el.currentTime=5}catch(e){}}
    });
   }
  }catch(e){}
@@ -713,11 +901,25 @@ function ensureGraph(el){
    var treble=audioCtx.createBiquadFilter();treble.type="highshelf";treble.frequency.value=4000;
    var gain=audioCtx.createGain();
    src.connect(bass);bass.connect(mid);mid.connect(treble);treble.connect(gain);gain.connect(audioCtx.destination);
-   n={bass:bass,mid:mid,treble:treble,gain:gain};deckNodes.set(el,n);
+   n={src:src,bass:bass,mid:mid,treble:treble,gain:gain,direct:false};deckNodes.set(el,n);
   }catch(e){return null}
  }
  n.bass.gain.value=dj.hq?0:dj.bass;n.mid.gain.value=dj.hq?0:dj.mid;n.treble.gain.value=dj.hq?0:dj.treble;
  return n;
+}
+/* En playlist continua el audio va DIRECTO, sin pasar por WebAudio:
+   si Android suspende el AudioContext al bloquear, una canción
+   ruteada por la mesa DJ puede seguir corriendo en silencio o
+   pausarse. Directo, el <audio> sigue como reproductor normal. */
+function setDeckDirect(el,direct){
+ var n=deckNodes.get(el);
+ if(!n||!n.src||!audioCtx||n.direct===!!direct)return;
+ try{
+  n.src.disconnect();
+  if(direct)n.src.connect(audioCtx.destination);
+  else n.src.connect(n.bass);
+  n.direct=!!direct;
+ }catch(e){}
 }
 function applyEq(){
  [activeAudio,idleAudio].forEach(function(el){
@@ -782,12 +984,12 @@ async function startCrossfade(nIdx,ms,seq){
  /* Sin crossfade fuera de la app: su temporizador se congela al
     bloquear/cambiar de app. En segundo plano manda "ended" con la
     siguiente ya precargada. */
- if(crossfading||nIdx<0||document.visibilityState==="hidden")return;
+ if(continuousPlaylist||crossfading||nIdx<0||document.visibilityState==="hidden")return;
  var s=queue[nIdx];if(!s||s.tipo!=="audio")return;
  crossfading=true;xfadeSeq=seq;pendingNext=nIdx;preloadedNext=null;
  var incoming=idleAudio,outgoing=activeAudio;
  xfadeState={incoming:incoming,outgoing:outgoing,nIdx:nIdx,song:s,seq:seq};
- try{var srcUrl=s.storage_path?await signedUrl(s.storage_path):s.url;prepareDeck(incoming);if(incoming.src!==srcUrl)incoming.src=srcUrl}
+ try{var srcUrl=await songSourceUrl(s,false);prepareDeck(incoming);if(incoming.src!==srcUrl)incoming.src=srcUrl}
  catch(e){crossfading=false;pendingNext=-1;xfadeState=null;return}
  if(seq!==playSeq||!crossfading)return;
  if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(incoming);
@@ -801,6 +1003,7 @@ async function startCrossfade(nIdx,ms,seq){
 }
 function djTimeCheck(el){
  if(el!==activeAudio||!currentSong||currentSong.tipo!=="audio")return;
+ if(continuousPlaylist)return; /* sin recorte ni crossfade: manda ended, también bloqueado */
  if(audioCtx&&audioCtx.state==="suspended"&&wantPlay&&!el.paused)audioCtx.resume().catch(function(){});
  if(crossfading)return;
  if(!el.duration||!isFinite(el.duration)||el.duration<=20)return;
@@ -919,7 +1122,9 @@ async function schedQueue(){
  var id=sched.source.slice(sched.source.indexOf(":")+1);
  if(sched.source.indexOf("folder:")===0)
   return songs.filter(function(s){return s.carpeta_id===id});
- var items=await api("/rest/v1/playlist_canciones?select=cancion_id,posicion&playlist_id=eq."+id+"&order=posicion.asc,created_at.asc")||[];
+ var items;
+ try{items=await api("/rest/v1/playlist_canciones?select=cancion_id,posicion&playlist_id=eq."+id+"&order=posicion.asc,created_at.asc")||[]}
+ catch(e){var meta=loadLibraryMeta();items=(meta&&meta.playlistItems&&meta.playlistItems[id])||[]}
  var byId={};songs.forEach(function(s){byId[s.id]=s});
  return items.map(function(it){return byId[it.cancion_id]}).filter(Boolean);
 }
@@ -933,6 +1138,8 @@ async function schedStart(manual){
    return false;
   }
   queue=list;
+  continuousPlaylist=sched.source.indexOf("playlist:")===0;
+  if(continuousPlaylist){shuffle=false;repeat=false;$("shuffleBtn").style.background="#ffffff22";$("repeatBtn").style.background="#ffffff22"}
   qIndex=shuffle?Math.floor(Math.random()*list.length):0;
   schedPlaying=true;
   playCurrent();
@@ -945,7 +1152,7 @@ async function schedStart(manual){
  }
 }
 function schedStopAll(manual){
- schedPlaying=false;wantPlay=false;
+ schedPlaying=false;wantPlay=false;continuousPlaylist=false;offlineJob++;
  playSeq++;clearAdvance();cancelCrossfade();
  try{activeAudio.pause();idleAudio.pause()}catch(e){}
  if(ytPlayer){try{ytPlayer.destroy()}catch(e){}ytPlayer=null}
@@ -1108,13 +1315,13 @@ function setupMediaSession(){
  if(!("mediaSession" in navigator))return;
  var handlers={
   play:function(){wantPlay=true;if(currentSong&&currentSong.tipo==="audio"){activeAudio.play().catch(function(){})}updateMediaSession()},
-  pause:function(){wantPlay=false;activeAudio.pause();updateMediaSession()},
+  pause:function(){explicitPauseAt=Date.now();wantPlay=false;activeAudio.pause();updateMediaSession()},
   previoustrack:function(){step(-1)},
   nexttrack:function(){step(1)},
   seekbackward:function(d){activeAudio.currentTime=Math.max(0,(activeAudio.currentTime||0)-((d&&d.seekOffset)||10));updatePositionState()},
   seekforward:function(d){if(activeAudio.duration)activeAudio.currentTime=Math.min(activeAudio.duration,(activeAudio.currentTime||0)+((d&&d.seekOffset)||10));updatePositionState()},
   seekto:function(d){if(d&&typeof d.seekTime==="number"){if(d.fastSeek&&activeAudio.fastSeek)activeAudio.fastSeek(d.seekTime);else activeAudio.currentTime=d.seekTime;updatePositionState()}},
-  stop:function(){wantPlay=false;cancelCrossfade();activeAudio.pause();updateMediaSession()}
+  stop:function(){explicitPauseAt=Date.now();wantPlay=false;continuousPlaylist=false;cancelCrossfade();activeAudio.pause();updateMediaSession()}
  };
  Object.keys(handlers).forEach(function(k){
   try{navigator.mediaSession.setActionHandler(k,handlers[k])}catch(e){}
@@ -1123,39 +1330,67 @@ function setupMediaSession(){
 setupMediaSession();
 /* Al bloquear o cambiar de app NO pausamos. Si el sistema pausó el audio
    pero el usuario quería seguir escuchando, intentamos reanudar. */
-document.addEventListener("visibilitychange",function(){
+/* Reanuda si el SISTEMA pausó (bloquear, salir, volver y ver el
+   patrón). El bloqueo de la app es solo una pantalla encima: no
+   pausa ni debe esperar a que dibujes el patrón para seguir. */
+function resumeWantedPlayback(){
+ if(!wantPlay||!currentSong||currentSong.tipo!=="audio")return;
  var a=activeAudio;
+ if(audioCtx&&audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
+ updateMediaSession();
+ if(a.paused&&!a.ended){
+  var p=a.play();
+  if(p&&p.catch)p.catch(function(){
+   setTimeout(function(){if(wantPlay&&a.paused&&!a.ended)a.play().catch(function(){})},350);
+  });
+ }
+ preloadNextTrack(playSeq);
+}
+document.addEventListener("visibilitychange",function(){
  if(document.visibilityState==="hidden"){
   /* Al salir de la app: nada de crossfade a medias (su
-     temporizador se congela) y siguiente canción precargada con
-     su URL firmada antes de que Android congele la página. */
+     temporizador se congela) y siguiente canción precargada
+     (local si está guardada sin conexión) antes de que Android
+     congele la página. */
   if(crossfading)finishCrossfade(xfadeSeq);
   preloadNextTrack(playSeq);
   updateMediaSession();
-  if(wantPlay&&currentSong&&currentSong.tipo==="audio"&&a.paused&&!a.ended){
-   setTimeout(function(){if(wantPlay&&a.paused&&!a.ended)a.play().catch(function(){})},250);
-  }
+  setTimeout(resumeWantedPlayback,250);
  }else{
-  updateMediaSession();
+  /* Al volver, aunque se vea el patrón/contraseña/huella, la
+     música se reanuda de inmediato sin esperar el desbloqueo. */
+  resumeWantedPlayback();
  }
 });
 window.addEventListener("pagehide",function(){updateMediaSession()});
+window.addEventListener("pageshow",resumeWantedPlayback);
+window.addEventListener("focus",resumeWantedPlayback);
+document.addEventListener("bibmus-app-lock",function(){resumeWantedPlayback()});
 [$("audio"),$("audio2")].forEach(function(a){
+ a.addEventListener("pointerdown",function(){userControlAt=Date.now()});
+ a.addEventListener("keydown",function(){userControlAt=Date.now()});
  a.addEventListener("play",function(){if(a!==activeAudio)return;wantPlay=true;updateMediaSession()});
  a.addEventListener("playing",function(){if(a!==activeAudio)return;wantPlay=true;updateMediaSession();preloadNextTrack(playSeq)});
  a.addEventListener("pause",function(){
   if(a!==activeAudio)return;
-  /* Pausa del usuario (botón/controls) vs pausa del sistema al bloquear:
-     si la página está oculta y queríamos seguir, no marcamos pausa. */
-  if(document.visibilityState!=="hidden")wantPlay=false;
-  else if(wantPlay&&currentSong&&currentSong.tipo==="audio"&&!a.ended){
-   setTimeout(function(){if(wantPlay&&a.paused&&!a.ended)a.play().catch(function(){})},300);
+  /* Pausa intencional: tocó los controles o pausó desde la
+     pantalla de bloqueo. Cualquier otra pausa (sistema al
+     bloquear, volver a la app, pantalla de patrón visible) NO
+     apaga wantPlay: se reanuda sola. Antes, al volver y ver el
+     patrón, la pausa del sistema se marcaba como del usuario y
+     la música solo revivía al desbloquear la app. */
+  var lockVisible=!$("appLockScreen").classList.contains("hide");
+  var intentional=(Date.now()-userControlAt<1200)||(Date.now()-explicitPauseAt<1200);
+  if(intentional&&!lockVisible){
+   wantPlay=false;
+  }else if(wantPlay&&currentSong&&currentSong.tipo==="audio"&&!a.ended){
+   setTimeout(resumeWantedPlayback,300);
   }
   updateMediaSession();
  });
  a.addEventListener("loadedmetadata",function(){
   if(a!==activeAudio)return;
-  if(dj.trim&&a.duration>20&&a.currentTime<5&&a.dataset.trimSeq!=String(playSeq)){
+  if(dj.trim&&!continuousPlaylist&&a.duration>20&&a.currentTime<5&&a.dataset.trimSeq!=String(playSeq)){
    a.dataset.trimSeq=String(playSeq);try{a.currentTime=5}catch(e){}
   }
   updatePositionState();
@@ -1166,7 +1401,7 @@ window.addEventListener("pagehide",function(){updateMediaSession()});
  a.addEventListener("seeked",function(){if(a===activeAudio)updatePositionState()});
 });
 
-window.playFromList=function(i){queue=visibleSongs();qIndex=i;playCurrent()};
+window.playFromList=function(i){continuousPlaylist=false;offlineJob++;queue=visibleSongs();qIndex=i;playCurrent()};
 
 /* Avance automático de la cola/playlist al terminar cada canción.
    Archivos: evento ended del <audio>. YouTube y Spotify viven en
@@ -1337,16 +1572,35 @@ async function playCurrent(){
   $("embed").innerHTML="";
   prepareDeck(audio);
   if(!usePre){
-   try{audio.src=s.storage_path?await signedUrl(s.storage_path):s.url}
-   catch(e){if(seq===playSeq){$("now").textContent="❌ No se pudo abrir: "+e.message;wantPlay=false;updateMediaSession()}return}
+   try{audio.src=await songSourceUrl(s,false)}
+   catch(e){
+    if(seq===playSeq){
+     if(continuousPlaylist&&queue.length>1){
+      /* Sin internet y esta no está guardada: saltar a la
+         siguiente en vez de detener toda la playlist. */
+      window._audioErrs=(window._audioErrs||0)+1;
+      $("now").textContent="⏭️ Saltando «"+s.titulo+"»: no está guardada sin conexión.";
+      wantPlay=true;updateMediaSession();
+      if(window._audioErrs<queue.length)scheduleAdvance(seq,700);
+      else{window._audioErrs=0;wantPlay=false;$("now").textContent="📴 Ninguna canción de esta playlist está guardada sin conexión. Guárdala primero con internet.";updateMediaSession()}
+     }else{
+      $("now").textContent="❌ No se pudo abrir: "+e.message;wantPlay=false;updateMediaSession();
+     }
+    }
+    return;
+   }
    if(seq!==playSeq)return;
   }
   audio.classList.remove("hide");idleAudio.classList.add("hide");
   audio.dataset.seq=String(seq);audio.muted=false;audio.volume=1;
   if(audioCtx&&audioCtx.state==="suspended")audioCtx.resume().catch(function(){});
   setDeckVol(audio,1);setDeckVol(idleAudio,1);
-  if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(audio);
-  if(dj.trim&&!usePre){audio.dataset.trimSeq="";try{audio.currentTime=5}catch(e){}}
+  if(continuousPlaylist)setDeckDirect(audio,true);
+  else{
+   setDeckDirect(audio,false);
+   if(!dj.hq&&(dj.bass||dj.mid||dj.treble))ensureGraph(audio);
+  }
+  if(dj.trim&&!continuousPlaylist&&!usePre){audio.dataset.trimSeq="";try{audio.currentTime=5}catch(e){}}
   if(usePre)audio.dataset.trimSeq=String(seq);
   var tries=0;
   var tryPlay=function(){
@@ -1354,8 +1608,9 @@ async function playCurrent(){
    audio.play().then(function(){updateMediaSession();preloadNextTrack(seq)}).catch(function(){
     /* Al avanzar con la pantalla bloqueada el primer play()
        puede ser rechazado; reintentamos antes de rendirnos. */
-    if(seq===playSeq&&++tries<=3)setTimeout(tryPlay,600*tries);
-    else if(seq===playSeq){wantPlay=false;updateMediaSession()}
+    if(seq===playSeq&&++tries<=(continuousPlaylist?8:3))setTimeout(tryPlay,600*tries);
+    else if(seq===playSeq&&!continuousPlaylist){wantPlay=false;updateMediaSession()}
+    else if(seq===playSeq){updateMediaSession()} /* continua: queda wantPlay y reanuda al volver/desbloquear */
    });
   };
   tryPlay();
@@ -1380,8 +1635,8 @@ function step(d){
 }
 $("nextBtn").onclick=function(){step(1)};
 $("prevBtn").onclick=function(){step(-1)};
-$("shuffleBtn").onclick=function(){shuffle=!shuffle;this.style.background=shuffle?"#ff2fb3":"#ffffff22";plannedNext=-1;preloadedNext=null;preloadNextTrack(playSeq)};
-$("repeatBtn").onclick=function(){repeat=!repeat;this.style.background=repeat?"#ff2fb3":"#ffffff22";if(!repeat)preloadNextTrack(playSeq)};
+$("shuffleBtn").onclick=function(){shuffle=!shuffle;if(shuffle)continuousPlaylist=false;this.style.background=shuffle?"#ff2fb3":"#ffffff22";plannedNext=-1;preloadedNext=null;preloadNextTrack(playSeq)};
+$("repeatBtn").onclick=function(){repeat=!repeat;if(repeat)continuousPlaylist=false;this.style.background=repeat?"#ff2fb3":"#ffffff22";if(!repeat)preloadNextTrack(playSeq)};
 [$("audio"),$("audio2")].forEach(function(el){
 el.addEventListener("ended",function(){
  if(el!==activeAudio||crossfading)return;
@@ -1404,6 +1659,7 @@ setInterval(function(){
  var a=activeAudio;
  if(audioCtx&&audioCtx.state==="suspended"&&!a.paused)audioCtx.resume().catch(function(){});
  if(!crossfading&&a.ended&&advancedSeq!==playSeq)advanceFromEnd(playSeq);
+ else if(a.paused&&!a.ended&&Date.now()-explicitPauseAt>1500&&Date.now()-userControlAt>1500)resumeWantedPlayback();
 },1000);
 function safeName(name){return name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^A-Za-z0-9._-]+/g,"-").slice(-80)}
 function mimeFor(file){
@@ -1733,12 +1989,13 @@ $("linkBtn").onclick=async function(){
  }catch(e){msg("linkMsg","No se pudo guardar: "+e.message)}
 };
 async function loadPlaylists(){
- try{playlists=await api("/rest/v1/playlists?select=id,nombre,owner,compartida,created_at&order=created_at.desc")||[]}
- catch(e){playlists=[]}
+ try{playlists=await api("/rest/v1/playlists?select=id,nombre,owner,compartida,created_at&order=created_at.desc")||[];saveLibraryMeta()}
+ catch(e){var meta=loadLibraryMeta();playlists=(meta&&meta.playlists)||[]}
  $("plList").innerHTML=playlists.length?playlists.map(function(p){
   return '<div class="song"><div class="meta"><b>📃 '+esc(p.nombre)+'</b><span class="badge">'+(p.compartida?"🌐 Compartida":"🔒 Privada")+'</span></div>'+
   (isMine(p)?'<button class="mini" onclick="togglePlaylistShare(\''+p.id+'\')">'+(p.compartida?"🔒 Dejar de compartir":"🌐 Compartir")+'</button>':"")+
-  '<button class="mini" onclick="openPlaylist(\''+p.id+'\',this.dataset.n)" data-n="'+esc(p.nombre)+'">Abrir</button></div>';
+  '<button class="mini" onclick="openPlaylist(\''+p.id+'\',this.dataset.n)" data-n="'+esc(p.nombre)+'">Abrir</button>'+
+  '<button class="btn" onclick="playWholePlaylist(\''+p.id+'\',this.dataset.n)" data-n="'+esc(p.nombre)+'">▶️ Reproducir playlist</button></div>';
  }).join(""):'<p class="small">Todavía no hay playlists.</p>';
  if(typeof paintSchedSources==="function")paintSchedSources();
 }
@@ -1761,20 +2018,97 @@ window.togglePlaylistShare=async function(id){
  }catch(e){alert("No se pudo: "+e.message)}
 };
 window.openPlaylist=async function(id,name){
- currentPl=id;$("plTitle").textContent="📃 "+name;loadPlaylists();
+ currentPl=id;currentPlName=name||"";$("plTitle").textContent="📃 "+name;loadPlaylists();
  try{
-  var items=await api("/rest/v1/playlist_canciones?select=cancion_id,posicion&playlist_id=eq."+id+"&order=posicion.asc,created_at.asc")||[];
+  var items;
+  try{
+   items=await api("/rest/v1/playlist_canciones?select=cancion_id,posicion&playlist_id=eq."+id+"&order=posicion.asc,created_at.asc")||[];
+   window._plItemsMeta=window._plItemsMeta||{};
+   var meta0=loadLibraryMeta();
+   if(meta0&&meta0.playlistItems)window._plItemsMeta=meta0.playlistItems;
+   window._plItemsMeta[id]=items;saveLibraryMeta();
+  }catch(e){
+   var meta=loadLibraryMeta();
+   items=(meta&&meta.playlistItems&&meta.playlistItems[id])||[];
+   if(!items.length&&offlinePlaylists[id]){
+    items=offlinePlaylists[id].songIds.map(function(cid){return{cancion_id:cid}});
+   }
+   if(!items.length)throw e;
+  }
   var byId={};songs.forEach(function(s){byId[s.id]=s});
   var list=items.map(function(it){return byId[it.cancion_id]}).filter(Boolean);
   window._plQueue=list;
+  $("plControls").classList.toggle("hide",!list.length);
   $("plSongs").innerHTML=list.length?list.map(function(s,i){
-   return '<div class="song"><div class="cover">'+coverHtml(s)+'</div><div class="meta"><b>'+esc(s.titulo)+'</b><span>'+esc(s.artista||"")+' · '+tipoLabel(s)+'</span></div><button class="icon" aria-label="Reproducir '+esc(s.titulo)+'" title="Reproducir" onclick="playPlaylist('+i+')"><i></i></button></div>';
+   return '<div class="song"><div class="cover">'+coverHtml(s)+'</div><div class="meta"><b>'+esc(s.titulo)+'</b><span>'+esc(s.artista||"")+' · '+tipoLabel(s)+(isOfflineSong(s)?' · 📥 Sin conexión':'')+'</span></div><button class="icon" aria-label="Reproducir '+esc(s.titulo)+'" title="Reproducir" onclick="playPlaylist('+i+')"><i></i></button></div>';
   }).join(""):'<p class="small">Playlist vacía. En la biblioteca toca ➕📃 en una canción.</p>';
- }catch(e){$("plSongs").innerHTML='<p class="small err">No se pudo cargar.</p>'}
+  paintOfflineStatus();
+  return list;
+ }catch(e){
+  $("plControls").classList.add("hide");
+  $("plSongs").innerHTML='<p class="small err">No se pudo cargar'+(navigator.onLine?".":" sin conexión: primero guarda esta playlist con internet.")+'</p>';
+  return [];
+ }
+};
+function startContinuousPlaylist(list,startIndex,name){
+ if(!list||!list.length)return false;
+ continuousPlaylist=true;
+ shuffle=false;repeat=false;
+ $("shuffleBtn").style.background="#ffffff22";
+ $("repeatBtn").style.background="#ffffff22";
+ cancelCrossfade();
+ queue=list.slice();
+ qIndex=Math.max(0,Math.min(startIndex||0,queue.length-1));
+ wantPlay=true;
+ playCurrent();
+ /* Mientras suena, guarda el resto en el teléfono empezando por
+    la siguiente: así el avance bloqueado/sin internet usa copias
+    locales y no depende de la red a mitad de la playlist. */
+ cacheQueueInBackground(queue,qIndex);
+ paintOfflineStatus("▶️ Reproduciendo playlist «"+(name||currentPlName||"")+"» completa y continua: al terminar la última vuelve a empezar. Puedes bloquear el teléfono; el patrón no pausa la música.");
+ return true;
+}
+window.playWholePlaylist=async function(id,name){
+ var list=(currentPl===id&&window._plQueue&&window._plQueue.length)
+  ?window._plQueue
+  :await openPlaylist(id,name);
+ if(startContinuousPlaylist(list,0,name)){
+  document.querySelector('nav button[data-tab="bib"]').click();
+ }
 };
 window.playPlaylist=function(i){
- queue=window._plQueue||[];qIndex=i;playCurrent();
- document.querySelector('nav button[data-tab="bib"]').click();
+ /* Elegir una canción dentro de la playlist también reproduce
+    TODA la playlist continuamente desde ahí, bloqueado incluido. */
+ if(startContinuousPlaylist(window._plQueue||[],i,currentPlName)){
+  document.querySelector('nav button[data-tab="bib"]').click();
+ }
+};
+$("plPlayBtn").onclick=function(){
+ if(startContinuousPlaylist(window._plQueue||[],0,currentPlName)){
+  document.querySelector('nav button[data-tab="bib"]').click();
+ }
+};
+$("plOfflineBtn").onclick=async function(){
+ var list=window._plQueue||[];
+ if(!list.length){paintOfflineStatus("Abre primero una playlist con canciones.");return}
+ this.disabled=true;
+ try{
+  await downloadPlaylistOffline(list,currentPl,currentPlName,false);
+  await openPlaylist(currentPl,currentPlName);
+  if(continuousPlaylist)cacheQueueInBackground(queue,qIndex);
+ }
+ catch(e){paintOfflineStatus("📥 No se pudo guardar sin conexión: "+e.message)}
+ this.disabled=false;
+};
+$("plOfflineRemoveBtn").onclick=async function(){
+ var list=window._plQueue||[];
+ if(!list.length)return;
+ if(!confirm("¿Quitar de este teléfono las canciones guardadas sin conexión de esta playlist? Seguirán en la nube."))return;
+ this.disabled=true;
+ for(var i=0;i<list.length;i++)await removeSongOffline(list[i].id);
+ if(currentPl&&offlinePlaylists[currentPl]){delete offlinePlaylists[currentPl];saveOfflineMeta()}
+ this.disabled=false;
+ openPlaylist(currentPl,currentPlName);
 };
 window.addToPlaylistPrompt=async function(songId){
  await refreshIfNeeded();
@@ -2237,6 +2571,10 @@ function failed(){
 function unlocked(){
  setTries({});$l("appLockInput").value="";screenPattern.clear();smsg("",true);
  $l("appLockScreen").classList.add("hide");
+ /* El bloqueo es solo una pantalla: al desbloquear (y también
+    antes, al mostrarse) se avisa para reanudar si el sistema
+    había pausado la música. Nunca se pausa desde aquí. */
+ try{document.dispatchEvent(new CustomEvent("bibmus-app-lock",{detail:{locked:false}}))}catch(e){}
 }
 function lockNow(){
  var c=cfg();if(!c)return;
@@ -2262,6 +2600,7 @@ function lockNow(){
  }
  input.value="";smsg("",true);
  $l("appLockScreen").classList.remove("hide");
+ try{document.dispatchEvent(new CustomEvent("bibmus-app-lock",{detail:{locked:true}}))}catch(e){}
  setTimeout(function(){if(c.type!=="fingerprint"&&c.type!=="pattern")input.focus()},150);
 }
 async function attemptPatternUnlock(seq){
@@ -2307,6 +2646,7 @@ document.addEventListener("visibilitychange",function(){
  var timeout=c.timeout==null?60:c.timeout;
  if(timeout>0&&(Date.now()-hiddenAt)>=timeout*1000)lockNow();
  hiddenAt=0;
+ try{document.dispatchEvent(new CustomEvent("bibmus-app-lock",{detail:{locked:!$l("appLockScreen").classList.contains("hide")}}))}catch(e){}
 });
 paintSettings();
 lockNow();
