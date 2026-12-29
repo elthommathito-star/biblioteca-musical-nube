@@ -6,9 +6,13 @@
 // 2) Guarda temporalmente los archivos en Cache Storage y abre la
 //    página, que los toma y los sube a Supabase con la sesión del usuario.
 // 3) Para la página usa red primero, para no servir una versión vieja.
+// 4) Conserva la caché de música sin conexión: las canciones que el
+//    usuario guardó para escuchar sin internet viven ahí y una
+//    actualización del service worker NUNCA debe borrarlas.
 
 var SHARE_CACHE = "biblioteca-musical-compartido-v1";
-var APP_CACHE = "biblioteca-musical-app-v1";
+var APP_CACHE = "biblioteca-musical-app-v2";
+var OFFLINE_CACHE = "biblioteca-musical-offline-v1";
 var SHARE_META = "./__shared__/meta.json";
 
 function sharedKey(index) {
@@ -16,14 +20,23 @@ function sharedKey(index) {
 }
 
 self.addEventListener("install", function (event) {
-  event.waitUntil(self.skipWaiting());
+  event.waitUntil(
+    caches.open(APP_CACHE).then(function (cache) {
+      return Promise.allSettled([
+        cache.add("./index.html"),
+        cache.add("./manifest.webmanifest"),
+        cache.add("./Icono%20192.png"),
+        cache.add("./Icono%20512.png")
+      ]);
+    }).catch(function () {}).then(function () { return self.skipWaiting(); })
+  );
 });
 
 self.addEventListener("activate", function (event) {
   event.waitUntil(
     caches.keys().then(function (keys) {
       return Promise.all(keys.map(function (key) {
-        if (key !== SHARE_CACHE && key !== APP_CACHE) return caches.delete(key);
+        if (key !== SHARE_CACHE && key !== APP_CACHE && key !== OFFLINE_CACHE) return caches.delete(key);
         return null;
       }));
     }).then(function () { return self.clients.claim(); })
@@ -112,8 +125,12 @@ self.addEventListener("fetch", function (event) {
   }
 
   // Manifiesto, iconos y service worker: red primero también.
-  if (/\/(manifest\.webmanifest|sw\.js|icon-192\.png|icon-512\.png)$/.test(url.pathname)) {
-    event.respondWith(fetch(event.request).catch(function () {
+  if (/\/(manifest\.webmanifest|sw\.js|Icono%20192\.png|Icono%20512\.png)$/.test(url.pathname)) {
+    event.respondWith(fetch(event.request).then(function (response) {
+      var copy = response.clone();
+      caches.open(APP_CACHE).then(function (cache) { cache.put(event.request, copy); });
+      return response;
+    }).catch(function () {
       return caches.match(event.request, { ignoreSearch: true });
     }));
   }
