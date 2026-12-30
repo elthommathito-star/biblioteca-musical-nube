@@ -382,19 +382,39 @@ function paintUser(){
  $("userBox").classList.toggle("hide",!logged);
  $("who").textContent=logged?"Hola 👋":"Invitado: puedes escuchar lo compartido";
 }
+function signupPath(){
+ /* Sin redirect_to, Supabase manda el correo de confirmación a su
+    Site URL por defecto (localhost:3000) y el enlace abre una página
+    muerta. Se pide regresar a ESTA página (Vercel), la misma desde
+    donde se registró la persona, en teléfono o computadora. */
+ var back=location.origin+location.pathname;
+ return "/auth/v1/signup?redirect_to="+encodeURIComponent(back);
+}
+function friendlyAuthError(e){
+ var m=(e&&e.message)||"";
+ if(/rate limit/i.test(m))return "Supabase pausó los correos por varios intentos seguidos. No toques Registrarme otra vez: espera un rato y toca solo Entrar con tu correo y contraseña.";
+ if(/email not confirmed|not confirmed/i.test(m))return "Tu correo todavía no está confirmado. Abre el correo de confirmación, toca el enlace una sola vez y luego toca Entrar aquí. No te registres otra vez.";
+ if(/invalid login credentials/i.test(m))return "Correo o contraseña incorrectos. Revisa que sea el mismo correo de tu cuenta y toca Entrar, no Registrarme.";
+ if(/already registered|already exists/i.test(m))return "Ese correo ya tiene cuenta. Toca Entrar con tu contraseña, no Registrarme.";
+ return m;
+}
 async function auth(kind){
  var email=$("email").value.trim(),pass=$("pass").value;
  if(!email||pass.length<6){msg("authMsg","Escribe tu correo y una contraseña de mínimo 6.");return}
+ /* Bloquear los dos botones mientras responde: tocar Registrarme
+    varias veces manda varios correos y Supabase bloquea por límite. */
+ $("loginBtn").disabled=true;$("regBtn").disabled=true;
  try{
   msg("authMsg","Un momento...",true);var d;
   if(kind==="reg"){
-   d=await api("/auth/v1/signup",{method:"POST",body:JSON.stringify({email:email,password:pass})});
-   if(!d.access_token){msg("authMsg","✅ Cuenta creada. Revisa tu correo para confirmar y luego toca Entrar.",true);return}
+   d=await api(signupPath(),{method:"POST",body:JSON.stringify({email:email,password:pass})});
+   if(!d.access_token){msg("authMsg","✅ Cuenta creada. Revisa tu correo para confirmar y luego toca Entrar. No toques Registrarme otra vez.",true);return}
   }else{
    d=await api("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email:email,password:pass})});
   }
   saveSession(d);msg("authMsg","✅ Bienvenido.",true);await loadAll();maybeUploadShared();
- }catch(e){msg("authMsg","No se pudo: "+e.message)}
+ }catch(e){msg("authMsg","No se pudo: "+friendlyAuthError(e))}
+ finally{$("loginBtn").disabled=false;$("regBtn").disabled=false}
 }
 $("loginBtn").onclick=function(){auth("login")};
 $("regBtn").onclick=function(){auth("reg")};
@@ -2198,13 +2218,13 @@ async function adminAuth(kind){
  try{
   msg("adminMsg","Un momento...",true);var d;
   if(kind==="reg"){
-   d=await api("/auth/v1/signup",{method:"POST",body:JSON.stringify({email:email,password:pass})});
-   if(!d.access_token){msg("adminMsg","✅ Cuenta creada. Confirma tu correo, corre otra vez el SQL para marcarte administrador y luego entra.",true);return}
+   d=await api(signupPath(),{method:"POST",body:JSON.stringify({email:email,password:pass})});
+   if(!d.access_token){msg("adminMsg","✅ Cuenta creada. Confirma tu correo, corre otra vez el SQL para marcarte administrador y luego entra. No toques Registrarme otra vez.",true);return}
   }else d=await api("/auth/v1/token?grant_type=password",{method:"POST",body:JSON.stringify({email:email,password:pass})});
   saveSession(d);
   if(await paintAdmin()){setUnlocked(true);msg("adminMsg","✅ Bienvenido, administrador. Ya puedes usar la app sin clave de invitado; cierra esta ventana con ✖ Cerrar.",true);loadAll()}
   else msg("adminMsg","Entraste, pero esta cuenta todavía no está marcada como administradora. Corre otra vez el SQL y vuelve a abrir ⚙️.");
- }catch(e){msg("adminMsg","No se pudo: "+e.message)}
+ }catch(e){msg("adminMsg","No se pudo: "+friendlyAuthError(e))}
 }
 $("adminLoginBtn").onclick=function(){adminAuth("login")};
 $("adminRegBtn").onclick=function(){adminAuth("reg")};
